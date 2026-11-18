@@ -71,7 +71,11 @@ MavlinkTimesync::handle_message(const mavlink_message_t *msg)
 				rsync.target_component = msg->compid;
 				rsync.target_system = msg->sysid;
 
+				// Runs on the receiver thread: lock_send() serializes access to the
+				// shared per-channel mavlink_status_t with Mavlink::task_main.
+				_mavlink.lock_send();
 				mavlink_msg_timesync_send_struct(_mavlink.get_channel(), &rsync);
+				_mavlink.unlock_send();
 
 				return;
 
