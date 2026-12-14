@@ -88,6 +88,15 @@ Rotation (`-R`) is not set. Hardware says the board is mounted vertically, perpe
 ground; which edge faces the nose and which faces up is still open, and can be measured on the
 board if no layout arrives.
 
+## Simulation on the board (SIH)
+
+SIH is built in for bench work without a flying field: set `SYS_HITL` to 2 and `SYS_AUTOSTART`
+to 1100 (SIH quadrotor X), then reboot. The physics model runs on the FMU, QGroundControl shows the
+vehicle as if it were flying, and `pwm_out_sim` replaces the real outputs, so the ESC lines stay
+quiet. It adds about 43 KB; the application uses 71.8% of its 1920 KB partition. Set `SYS_HITL`
+back to 0 before connecting ESCs. `Tools/bench_test/sih/flight_mission.py` drives a full mission
+this way over TEL1.
+
 ## Hardware-specific behaviour
 
 - PLL1 uses the 8 to 16 MHz input range and flash uses 4 wait states, as RM0433 asks for a 16 MHz
