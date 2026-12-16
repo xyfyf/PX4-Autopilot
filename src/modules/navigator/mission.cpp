@@ -108,8 +108,7 @@ Mission::set_current_mission_index(int32_t index, bool reset_jump_counters)
 		if (reset_jump_counters) {
 			resetMissionJumpCounter();
 
-			// A reset can bring a finished mission back to a resumable state (mirrors
-			// checkMissionRestart()'s use of the same assignment).
+			// An explicit reset can make a finished mission resumable.
 			_is_current_planned_mission_item_valid = isMissionValid();
 
 			if (isActive()) {
