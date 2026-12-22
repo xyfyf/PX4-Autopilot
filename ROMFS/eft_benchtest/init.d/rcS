@@ -1,0 +1,279 @@
+#!/bin/sh
+#
+# Bench self test for eft/ag-h743, read back over SWD from the console ring buffer.
+# No PWM driver is started, the storage chip is never formatted, and parameters
+# go to a separate file (the "parameters" test saves to the selected file).
+#
+set +e
+set R /
+echo "BT boot"
+ver hwcmp EFT_AG_H743
+ver mcu
+ver git
+if mount -t vfat /dev/mmcsd0 /fs/microsd
+then
+	echo "BT PASS mount"
+else
+	echo "BT FAIL mount"
+fi
+if [ -f /fs/microsd/bt_s3 ]
+then
+	echo "BT stage3 after two faults without a commit in between"
+	rm /fs/microsd/bt_s3
+	if hardfault_log check
+	then
+		echo "BT PASS hardfault_recorded"
+	else
+		echo "BT FAIL hardfault_none_recorded"
+	fi
+	if hardfault_log commit
+	then
+		echo "BT PASS hardfault_commit"
+	else
+		echo "BT FAIL hardfault_commit"
+	fi
+	hardfault_log reset
+	ls -l /fs/microsd
+	echo "BT all done"
+else
+if [ -f /fs/microsd/bt_s2 ]
+then
+	echo "BT stage2, second fault with the first one still pending"
+	mv /fs/microsd/bt_s2 /fs/microsd/bt_s3
+	sleep 4
+	hardfault_log fault 0
+else
+	hardfault_log commit
+	hardfault_log reset
+	ls -l /fs/microsd
+	df
+	free
+	param select /fs/microsd/bt_params
+	. ${R}etc/init.d/rc.board_sensors
+	usleep 500000
+	bmi088 -A status
+	bmi088 -G status
+	spl06 status
+	echo "BT unit"
+	if tests atomic_bitset
+	then
+		echo "BT PASS atomic_bitset"
+	else
+		echo "BT FAIL atomic_bitset"
+	fi
+	if tests bitset
+	then
+		echo "BT PASS bitset"
+	else
+		echo "BT FAIL bitset"
+	fi
+	if tests bson
+	then
+		echo "BT PASS bson"
+	else
+		echo "BT FAIL bson"
+	fi
+	if tests float
+	then
+		echo "BT PASS float"
+	else
+		echo "BT FAIL float"
+	fi
+	if tests int
+	then
+		echo "BT PASS int"
+	else
+		echo "BT FAIL int"
+	fi
+	if tests i2c_spi_cli
+	then
+		echo "BT PASS i2c_spi_cli"
+	else
+		echo "BT FAIL i2c_spi_cli"
+	fi
+	if tests IntrusiveQueue
+	then
+		echo "BT PASS IntrusiveQueue"
+	else
+		echo "BT FAIL IntrusiveQueue"
+	fi
+	if tests IntrusiveSortedList
+	then
+		echo "BT PASS IntrusiveSortedList"
+	else
+		echo "BT FAIL IntrusiveSortedList"
+	fi
+	if tests List
+	then
+		echo "BT PASS List"
+	else
+		echo "BT FAIL List"
+	fi
+	if tests mathlib
+	then
+		echo "BT PASS mathlib"
+	else
+		echo "BT FAIL mathlib"
+	fi
+	if tests matrix
+	then
+		echo "BT PASS matrix"
+	else
+		echo "BT FAIL matrix"
+	fi
+	if tests param
+	then
+		echo "BT PASS param"
+	else
+		echo "BT FAIL param"
+	fi
+	if tests parameters
+	then
+		echo "BT PASS parameters"
+	else
+		echo "BT FAIL parameters"
+	fi
+	if tests search_min
+	then
+		echo "BT PASS search_min"
+	else
+		echo "BT FAIL search_min"
+	fi
+	if tests versioning
+	then
+		echo "BT PASS versioning"
+	else
+		echo "BT FAIL versioning"
+	fi
+	if tests time
+	then
+		echo "BT PASS time"
+	else
+		echo "BT FAIL time"
+	fi
+	if tests perf
+	then
+		echo "BT PASS perf"
+	else
+		echo "BT FAIL perf"
+	fi
+	if tests sleep
+	then
+		echo "BT PASS sleep"
+	else
+		echo "BT FAIL sleep"
+	fi
+	if tests hrt
+	then
+		echo "BT PASS hrt"
+	else
+		echo "BT FAIL hrt"
+	fi
+	if tests led
+	then
+		echo "BT PASS led"
+	else
+		echo "BT FAIL led"
+	fi
+	if tests file2
+	then
+		echo "BT PASS file2"
+	else
+		echo "BT FAIL file2"
+	fi
+	if tests file
+	then
+		echo "BT PASS file"
+	else
+		echo "BT FAIL file"
+	fi
+	if microbench microbench_atomic
+	then
+		echo "BT PASS microbench_atomic"
+	else
+		echo "BT FAIL microbench_atomic"
+	fi
+	if microbench microbench_gravity
+	then
+		echo "BT PASS microbench_gravity"
+	else
+		echo "BT FAIL microbench_gravity"
+	fi
+	if microbench microbench_hrt
+	then
+		echo "BT PASS microbench_hrt"
+	else
+		echo "BT FAIL microbench_hrt"
+	fi
+	if microbench microbench_math
+	then
+		echo "BT PASS microbench_math"
+	else
+		echo "BT FAIL microbench_math"
+	fi
+	if microbench microbench_matrix
+	then
+		echo "BT PASS microbench_matrix"
+	else
+		echo "BT FAIL microbench_matrix"
+	fi
+	if microbench microbench_uorb
+	then
+		echo "BT PASS microbench_uorb"
+	else
+		echo "BT FAIL microbench_uorb"
+	fi
+	if microbench microbench_perf
+	then
+		echo "BT PASS microbench_perf"
+	else
+		echo "BT FAIL microbench_perf"
+	fi
+	echo "BT bench"
+	sd_region
+	sd_bench -r 3 -v
+	free
+	sd_bench -r 3 -b 16384 -v
+	sd_bench -r 2 -b 300000 -v
+	sd_bench -r 2 -b 4096 -s -v
+	sd_bench -r 2 -b 4096 -u -v
+	if sd_stress -r 5 -b 1000
+	then
+		echo "BT PASS sd_stress"
+	else
+		echo "BT FAIL sd_stress"
+	fi
+	echo "BT logger"
+	param set SDLOG_MODE 0
+	param set SYS_HAS_MAG 0
+	load_mon start
+	rc_update start
+	sensors start
+	ekf2 start
+	commander start
+	usleep 3000000
+	logger start -f -b 8 -r 280
+	sleep 25
+	logger status
+	perf
+	logger stop
+	sleep 2
+	logger start -f -b 300 -r 280
+	sleep 25
+	logger status
+	logger stop
+	sleep 2
+	top once
+	work_queue status
+	free
+	hardfault_log check
+	rm /fs/microsd/bt_params
+	rm /fs/microsd/benchmark.tmp
+	rm /fs/microsd/bt_region
+	echo "BT stage1 done, first fault in 10 s"
+	sleep 10
+	echo 1 > /fs/microsd/bt_s2
+	sleep 1
+	hardfault_log fault 0
+fi
+fi

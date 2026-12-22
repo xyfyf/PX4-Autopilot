@@ -1,0 +1,5 @@
+menuconfig SYSTEMCMDS_SD_REGION
+	bool "sd_region"
+	default n
+	---help---
+		Bench only: SD card write/read with the buffer in each heap region
