@@ -1,0 +1,38 @@
+#!/bin/sh
+echo "BF begin"
+sleep 35
+commander check
+commander status
+perf reset
+echo "BF takeoff"
+commander takeoff
+sleep 15
+listener vehicle_local_position -n 1
+listener vehicle_land_detected -n 1
+sleep 25
+echo "BF hover"
+top once
+work_queue status
+logger status
+listener vehicle_local_position -n 1
+listener vehicle_attitude -n 1
+listener actuator_motors -n 1
+listener cpuload -n 1
+sleep 60
+listener vehicle_local_position -n 1
+echo "BF return"
+commander mode auto:rtl
+sleep 45
+listener vehicle_local_position -n 1
+commander land
+sleep 20
+commander status
+logger status
+perf
+free
+listener vehicle_land_detected -n 1
+echo "BF flight done"
+sleep 12
+echo 1 > /fs/microsd/bt_pwm
+sleep 1
+reboot
