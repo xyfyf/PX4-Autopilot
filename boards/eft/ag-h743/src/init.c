@@ -182,7 +182,8 @@ __EXPORT int board_app_initialize(uintptr_t arg)
 	led_off(LED_RED);
 	led_off(LED_BLUE);
 
-	if (board_hardfault_init(2, true) != 0) {
+	/* No prompt: a stray byte on the REC line would hold the boot after a crash until somebody presses B */
+	if (board_hardfault_init(2, false) != 0) {
 		led_on(LED_BLUE);
 	}
 
