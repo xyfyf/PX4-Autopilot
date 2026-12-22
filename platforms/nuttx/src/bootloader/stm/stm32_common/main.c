@@ -107,6 +107,7 @@ struct boardinfo board_info = {
 static void board_init(void);
 
 #define BOOT_RTC_SIGNATURE          0xb007b007
+#define BOOT_ATTEMPTS_RTC_SIGNATURE 0xb0a77e00 /* low byte: boots since the app last cleared it */
 #define BOOT_RTC_REG                MMIO32(RTC_BASE + 0x50)
 
 /* State of an inserted USB cable */
@@ -137,6 +138,27 @@ board_set_rtc_signature(uint32_t sig)
 	stm32_pwr_initbkp(false);
 
 }
+
+#if defined(BOARD_BOOT_ATTEMPTS)
+/*
+ * Count the boots since the app last ran long enough to clear the counter. Returns true, and starts
+ * over, once BOARD_BOOT_ATTEMPTS boots in a row have failed.
+ */
+static bool board_boot_attempts_exhausted(void)
+{
+	stm32_pwr_initbkp(true);
+
+	uint32_t attempts = getreg32(STM32_RTC_BK2R);
+	attempts = ((attempts & 0xffffff00) == BOOT_ATTEMPTS_RTC_SIGNATURE) ? (attempts & 0xff) : 0;
+
+	const bool exhausted = (attempts >= BOARD_BOOT_ATTEMPTS);
+	putreg32(BOOT_ATTEMPTS_RTC_SIGNATURE | (exhausted ? 0 : attempts + 1), STM32_RTC_BK2R);
+
+	stm32_pwr_initbkp(false);
+
+	return exhausted;
+}
+#endif
 
 static bool board_test_force_pin(void)
 {
@@ -483,8 +505,22 @@ flash_func_erase_sector(unsigned sector, bool force)
 		return;
 	}
 
+	/* As long as the first sector is not gone, jump_to_app() considers the app valid. If it can't be erased,
+	 * keep the rest too: the verify after the erase fails and the old app stays complete. */
+	static bool app_invalidated = false;
+
+	if (sector != BOARD_FIRST_FLASH_SECTOR_TO_ERASE && !app_invalidated) {
+		return;
+	}
+
+	bool erased = true;
+
 	if (force || (up_progmem_ispageerased(sector) != 0)) {
-		up_progmem_eraseblock(sector);
+		erased = up_progmem_eraseblock(sector) >= 0;
+	}
+
+	if (sector == BOARD_FIRST_FLASH_SECTOR_TO_ERASE) {
+		app_invalidated = erased;
 	}
 }
 
@@ -687,6 +723,7 @@ bootloader_main(int argc, char *argv[])
 	clock_init();
 
 #if defined(CONFIG_ARCH_CHIP_STM32H7)
+
 	/* scrub any uncorrectable flash ECC errors before we try to run the app */
 	if (!check_ecc_errors()) {
 		/* the app is damaged, wait for an upload */
@@ -762,6 +799,16 @@ bootloader_main(int argc, char *argv[])
 	 */
 	if (board_test_usart_receiving_break()) {
 		try_boot = false;
+	}
+
+#endif
+
+#if defined(BOARD_BOOT_ATTEMPTS)
+
+	/* The app keeps failing: give the host a chance to replace it, then try again */
+	if (try_boot && board_boot_attempts_exhausted()) {
+		try_boot = false;
+		timeout = BOARD_BOOT_ATTEMPTS_DELAY;
 	}
 
 #endif

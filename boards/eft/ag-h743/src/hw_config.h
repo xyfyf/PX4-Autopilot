@@ -70,6 +70,11 @@
 /* A floating or noisy REC line at power-up must not hold the board in the bootloader */
 #define SERIAL_BREAK_DETECT_DISABLED   1
 
+/* There is no USB and no break detection, so an app that crashes while booting could only be replaced over SWD.
+ * After this many boots without 10 s of uptime (see boot_succeeded() in init.c), wait for an upload before trying again. */
+#define BOARD_BOOT_ATTEMPTS            5
+#define BOARD_BOOT_ATTEMPTS_DELAY      30000
+
 #if !defined(ARCH_SN_MAX_LENGTH)
 # define ARCH_SN_MAX_LENGTH 12
 #endif

@@ -52,6 +52,8 @@
 #include <arch/board/board.h>
 #include "arm_internal.h"
 #include "hardware/stm32_syscfg.h"
+#include "stm32_pwr.h"
+#include "stm32_rtc.h"
 #include "stm32_wdg.h"
 
 #include <drivers/drv_hrt.h>
@@ -145,6 +147,14 @@ __EXPORT void stm32_boardinitialize(void)
 
 }
 
+/* Up for 10 s: reset the bootloader's count of failed boots (BOARD_BOOT_ATTEMPTS in hw_config.h) */
+static void boot_succeeded(void *arg)
+{
+	stm32_pwr_enablebkp(true);
+	putreg32(0, STM32_RTC_BK2R);
+	stm32_pwr_enablebkp(false);
+}
+
 /****************************************************************************
  * Name: board_app_initialize
  *
@@ -167,6 +177,9 @@ __EXPORT int board_app_initialize(uintptr_t arg)
 {
 	/* Need hrt running before using the ADC */
 	px4_platform_init();
+
+	static struct hrt_call boot_succeeded_call;
+	hrt_call_after(&boot_succeeded_call, 10 * 1000 * 1000, boot_succeeded, NULL);
 
 	/* Reset if the CPU locks up: a fault with a bad stack pointer never reaches the crash handler, so the timers
 	 * would keep driving the ESCs at the last throttle. The system tick feeds it (WATCHDOG_AUTOMONITOR). */
