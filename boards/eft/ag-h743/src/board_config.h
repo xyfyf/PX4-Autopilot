@@ -93,6 +93,9 @@
 #  warning SDIO initialization cannot be perfomed on the IDLE thread
 #endif
 
+/* The console UART state is the first object in .data, exactly where the crash dump is assembled by default */
+#define BOARD_CRASHDUMP_STATIC_BUFFER
+
 /* This board provides a DMA pool and APIs */
 #define BOARD_DMA_ALLOC_POOL_SIZE 5120
 

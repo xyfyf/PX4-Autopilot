@@ -256,7 +256,9 @@ static void copy_reverse(stack_word_t *dest, stack_word_t *src, int size)
 	}
 }
 
-#ifdef BOARD_CRASHDUMP_BSS
+#if defined(BOARD_CRASHDUMP_STATIC_BUFFER)
+/* no linker symbol needed */
+#elif defined(BOARD_CRASHDUMP_BSS)
 
 static uint32_t *__attribute__((noinline)) __ebss_addr(void)
 {
@@ -286,7 +288,13 @@ __EXPORT void board_crashdump(uintptr_t sp, FAR struct tcb_s *tcb,
 	 * Unfortunately this is hard to test. See dead below
 	 */
 
-#ifdef BOARD_CRASHDUMP_BSS
+#if defined(BOARD_CRASHDUMP_STATIC_BUFFER)
+	/* Dedicated buffer: _sdata may hold the console UART state that up_putc()
+	 * below needs, and the end of .bss may hold the BBSRAM driver state.
+	 */
+	static fullcontext_s crashdump_buffer;
+	fullcontext_s *pdump = &crashdump_buffer;
+#elif defined(BOARD_CRASHDUMP_BSS)
 	fullcontext_s *pdump = (fullcontext_s *)(__ebss_addr() - sizeof(fullcontext_s));
 #else
 	fullcontext_s *pdump = (fullcontext_s *)__sdata_addr();
