@@ -52,6 +52,7 @@
 #include <arch/board/board.h>
 #include "arm_internal.h"
 #include "hardware/stm32_syscfg.h"
+#include "stm32_wdg.h"
 
 #include <drivers/drv_hrt.h>
 #include <drivers/drv_board_led.h>
@@ -166,6 +167,10 @@ __EXPORT int board_app_initialize(uintptr_t arg)
 {
 	/* Need hrt running before using the ADC */
 	px4_platform_init();
+
+	/* Reset if the CPU locks up: a fault with a bad stack pointer never reaches the crash handler, so the timers
+	 * would keep driving the ESCs at the last throttle. The system tick feeds it (WATCHDOG_AUTOMONITOR). */
+	stm32_iwdginitialize(CONFIG_WATCHDOG_DEVPATH, STM32_LSI_FREQUENCY);
 
 	/* configure the DMA allocator */
 	if (board_dma_alloc_init() < 0) {
