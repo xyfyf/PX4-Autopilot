@@ -36,6 +36,17 @@ With no valid application the bootloader stays put, so a failed upload can be re
 detection on the RX line is off, so a floating REC line cannot hold the board in the bootloader.
 The bootloader leaves PE10 (PWM OE#) high, so the ESC lines stay high impedance.
 
+## Storage
+
+Parameters, calibration and logs live on the soldered SD NAND. `init/rc.board_early` mounts it,
+retries once and never formats it on a failed mount; the vehicle then boots with defaults and no
+airframe and refuses to arm. Format a new, blank chip once by hand with
+`mkfatfs -F 32 /dev/mmcsd0`, or create `/fs/microsd/.format` and reboot to wipe a used one.
+
+DTCM is kept out of the heap because the SDMMC1 DMA cannot reach it: a transfer from there fails
+and leaves the storage unusable until reboot. NuttX does not rebuild its objects when only the
+defconfig changes, so run `git clean -fdX` in both NuttX submodules after editing it.
+
 ## Serial ports
 
 | NuttX | MCU | TX/RX | FMU1 pins (TX/RX) | Schematic | PX4 role |

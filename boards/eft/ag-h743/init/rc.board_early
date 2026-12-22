@@ -1,0 +1,34 @@
+#!/bin/sh
+#
+# Board early init.
+#
+# Parameters, calibration and logs all live on the soldered SD NAND. The common
+# startup script formats the card whenever a mount fails, which would silently
+# erase the calibration after a single glitch. Mount it here instead, retry
+# once, and never format unless /fs/microsd/.format asks for it. A new, blank
+# chip has to be formatted by hand once: mkfatfs -F 32 /dev/mmcsd0
+#
+set STORAGE_CHECK no
+
+if mount -t vfat /dev/mmcsd0 /fs/microsd
+then
+	set STORAGE_AVAILABLE yes
+else
+	usleep 500000
+
+	if mount -t vfat /dev/mmcsd0 /fs/microsd
+	then
+		set STORAGE_AVAILABLE yes
+	else
+		echo "ERROR [init] storage mount failed, not formatting it"
+		set STARTUP_TUNE 2
+	fi
+fi
+
+# Explicitly requested format: leave it to the common script
+if [ -f /fs/microsd/.format ]
+then
+	umount /fs/microsd
+	set STORAGE_AVAILABLE no
+	set STORAGE_CHECK yes
+fi
