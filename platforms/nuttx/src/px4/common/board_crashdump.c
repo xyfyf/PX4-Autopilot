@@ -249,10 +249,16 @@ read:
 	return hadCrash == OK ? 1 : 0;
 }
 
-static void copy_reverse(stack_word_t *dest, stack_word_t *src, int size)
+/* Save the words around sp, but only read inside the stack: sp may be the very thing that is corrupt, and
+ * reading past the end of the RAM here would fault again and lock up the CPU. */
+static void copy_stack(stack_word_t *dest, int size, const _stack_s *stack)
 {
-	while (size--) {
-		*dest++ = *src--;
+	uint32_t address = (stack->sp & ~3u) + (size / 2) * sizeof(stack_word_t);
+
+	for (int i = 0; i < size; i++) {
+		const bool readable = (address <= stack->top - sizeof(stack_word_t)) && (address >= stack->top - stack->size);
+		dest[i] = readable ? *(const stack_word_t *)address : 0;
+		address -= sizeof(stack_word_t);
 	}
 }
 
@@ -394,8 +400,7 @@ __EXPORT void board_crashdump(uintptr_t sp, FAR struct tcb_s *tcb,
 	 */
 
 	if ((pdump->info.flags & eIntStackPresent) != 0) {
-		stack_word_t *ps = (stack_word_t *) pdump->info.stacks.interrupt.sp;
-		copy_reverse(pdump->istack, &ps[arraySize(pdump->istack) / 2], arraySize(pdump->istack));
+		copy_stack(pdump->istack, arraySize(pdump->istack), &pdump->info.stacks.interrupt);
 	}
 
 	/* Is it Invalid? */
@@ -411,8 +416,7 @@ __EXPORT void board_crashdump(uintptr_t sp, FAR struct tcb_s *tcb,
 	 * about the user stack pointer
 	 */
 	if ((pdump->info.flags & eUserStackPresent) != 0) {
-		stack_word_t *ps = (stack_word_t *) pdump->info.stacks.user.sp;
-		copy_reverse(pdump->ustack, &ps[arraySize(pdump->ustack) / 2], arraySize(pdump->ustack));
+		copy_stack(pdump->ustack, arraySize(pdump->ustack), &pdump->info.stacks.user);
 	}
 
 	/* Is it Invalid? */
