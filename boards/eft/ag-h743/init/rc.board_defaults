@@ -20,3 +20,7 @@ param set-default EKF2_GPS_CTRL 15
 # values other boards use.
 param set-default SDLOG_MAX_SIZE 40
 param set-default SDLOG_ROTATE 95
+
+# The default 8 KiB log buffer was measured 99% full on the bench at only
+# 26 KiB/s, and a single write to the SD NAND can take about 40 ms.
+set LOGGER_BUF 64
