@@ -688,7 +688,12 @@ bootloader_main(int argc, char *argv[])
 
 #if defined(CONFIG_ARCH_CHIP_STM32H7)
 	/* scrub any uncorrectable flash ECC errors before we try to run the app */
-	check_ecc_errors();
+	if (!check_ecc_errors()) {
+		/* the app is damaged, wait for an upload */
+		try_boot = false;
+		timeout = 0;
+	}
+
 #endif
 
 	/*

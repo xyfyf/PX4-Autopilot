@@ -122,8 +122,10 @@ static bool flash_region_has_ecc_error(uintptr_t base, uint32_t size)
 	return false;
 }
 
-void check_ecc_errors(void)
+bool check_ecc_errors(void)
 {
+	bool app_intact = true;
+
 	ECC_RCC_AHB1ENR |= ECC_RCC_DMA1EN;
 	(void)ECC_RCC_AHB1ENR;
 
@@ -141,6 +143,20 @@ void check_ecc_errors(void)
 
 		if (flash_region_has_ecc_error(base, FLASH_SECTOR_SIZE)) {
 			ecc_flags_clear();
+
+			/* jump_to_app() only looks at the first words of the app, so losing any
+			 * other app sector would boot an image with a hole in it. Invalidate the
+			 * app first: a power loss in between must not leave it bootable. If that
+			 * fails, keep the error so that the next boot finds it again. */
+			if (sector <= BOARD_FLASH_SECTORS) {
+				app_intact = false;
+
+				if (up_progmem_eraseblock(BOARD_FIRST_FLASH_SECTOR_TO_ERASE) < 0
+				    || sector == BOARD_FIRST_FLASH_SECTOR_TO_ERASE) {
+					continue;
+				}
+			}
+
 			up_progmem_eraseblock(sector);
 		}
 	}
@@ -152,4 +168,6 @@ void check_ecc_errors(void)
 #if defined(ECC_SCRUB_TIMING_GPIO)
 	px4_arch_gpiowrite(ECC_SCRUB_TIMING_GPIO, false);
 #endif
+
+	return app_intact;
 }

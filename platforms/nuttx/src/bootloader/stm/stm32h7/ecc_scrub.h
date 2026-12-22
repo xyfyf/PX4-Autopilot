@@ -10,4 +10,7 @@
 #define FLASH_SECTOR_SIZE   (128u * 1024u)
 #endif
 
-void check_ecc_errors(void);
+#include <stdbool.h>
+
+/* returns false if the app was damaged and must not be booted */
+bool check_ecc_errors(void);
