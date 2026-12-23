@@ -41,6 +41,10 @@ fi
 sleep 2
 commander arm -f
 sleep 3
+if stall_inject hold
+then
+	echo "BF hold over"
+fi
 echo "BF stall go"
 stall_inject go
 if stall_inject atdisarm
