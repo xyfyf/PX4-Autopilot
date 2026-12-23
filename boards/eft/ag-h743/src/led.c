@@ -45,6 +45,8 @@
 #include "stm32_gpio.h"
 #include "board_config.h"
 
+#include <drivers/drv_board_led.h>
+
 #include <nuttx/board.h>
 #include <arch/board/board.h>
 
@@ -63,10 +65,12 @@ extern void led_toggle(int led);
 __END_DECLS
 
 #  define xlat(p) (p)
+// Indexed by the LED_* values of drivers/drv_board_led.h. Commander uses all of them, so every index needs an entry.
 static uint32_t g_ledmap[] = {
-	GPIO_LED_RED,      // Indexed by BOARD_LED_RED
-	GPIO_LED_GREEN,    // Indexed by BOARD_LED_GREEN
-	GPIO_LED_BLUE,     // Indexed by BOARD_LED_BLUE
+	[LED_BLUE] = GPIO_LED_BLUE,
+	[LED_RED] = GPIO_LED_RED,
+	[LED_SAFETY] = 0, // the board has no safety LED
+	[LED_GREEN] = GPIO_LED_GREEN,
 };
 
 __EXPORT void led_init(void)
