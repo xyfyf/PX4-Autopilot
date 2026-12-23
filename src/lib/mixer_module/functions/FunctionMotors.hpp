@@ -61,7 +61,14 @@ public:
 
 	void update() override
 	{
+		const hrt_abstime last_sample = _data.timestamp_sample;
+
 		if (_topic.update(&_data)) {
+			// The control allocator also repeats the last command, computed from the same sample
+			if (_data.timestamp_sample != last_sample || _data.timestamp_sample == 0) {
+				_last_command = hrt_absolute_time();
+			}
+
 			updateValues(_data.reversible_flags, _thrust_factor, _data.control, actuator_motors_s::NUM_CONTROLS);
 		}
 	}
@@ -77,6 +84,8 @@ public:
 	uORB::SubscriptionCallbackWorkItem *subscriptionCallback() override { return &_topic; }
 
 	bool getLatestSampleTimestamp(hrt_abstime &t) const override { t = _data.timestamp_sample; return t != 0; }
+
+	bool getLastCommandTime(hrt_abstime &t) const override { t = _last_command; return true; }
 
 	static inline void updateValues(uint32_t reversible, float thrust_factor, float *values, int num_values)
 	{
@@ -124,5 +133,6 @@ public:
 private:
 	uORB::SubscriptionCallbackWorkItem _topic;
 	actuator_motors_s _data{};
+	hrt_abstime _last_command{0};
 	const float &_thrust_factor;
 };

@@ -69,6 +69,12 @@ public:
 	virtual bool getLatestSampleTimestamp(hrt_abstime &t) const { return false; }
 
 	/**
+	 * Time of the last command, for functions that must not run on an outdated one
+	 * @return false if not applicable
+	 */
+	virtual bool getLastCommandTime(hrt_abstime &t) const { return false; }
+
+	/**
 	 * Check whether the output (motor) is configured to be reversible
 	 */
 	virtual bool reversible(OutputFunction func) const { return false; }

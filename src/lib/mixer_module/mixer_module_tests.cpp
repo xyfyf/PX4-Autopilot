@@ -102,6 +102,14 @@ public:
 			stall_ms = 0;
 		}
 
+		if (repeat_motors && hrt_elapsed_time(&_last_motors.timestamp) > 40_ms) {
+			_last_motors.timestamp = hrt_absolute_time();
+
+			if (!repeat_sample) { _last_motors.timestamp_sample = _last_motors.timestamp; }
+
+			_actuator_motors_pub.publish(_last_motors);
+		}
+
 		if (mixing_output_to_run) {
 			mixing_output_to_run->update();
 		}
@@ -162,6 +170,7 @@ public:
 			actuator_motors.control[i] = motors[i];
 		}
 
+		_last_motors = actuator_motors;
 		_actuator_motors_pub.publish(actuator_motors);
 	}
 
@@ -215,6 +224,8 @@ public:
 	bool was_scheduled{false};
 	bool mixer_changed{false};
 	volatile int stall_ms{0}; ///< block the next Run() for this long
+	volatile bool repeat_motors{false}; ///< keep sending the last motor commands from Run()
+	volatile bool repeat_sample{false}; ///< they are not based on new sensor data
 	volatile int stall_in_output_ms{0}; ///< block the next updateOutputs() for this long
 	volatile int num_stalled_outputs{0};
 	volatile int num_outdated_outputs{0};
@@ -222,6 +233,7 @@ public:
 	MixingOutput *mixing_output_to_run{nullptr}; ///< if set, updated from Run() like in an output driver
 
 private:
+	actuator_motors_s _last_motors{};
 	uORB::Publication<actuator_test_s> _actuator_test_pub{ORB_ID(actuator_test)};
 	uORB::Publication<actuator_motors_s> _actuator_motors_pub{ORB_ID(actuator_motors)};
 	uORB::Publication<actuator_servos_s> _actuator_servos_pub{ORB_ID(actuator_servos)};
@@ -597,6 +609,7 @@ public:
 		mixing_output.setAllMaxValues(MAX_VALUE);
 		mixing_output.enableStallGuard();
 		module.sendMotors({1.f});
+		module.repeat_motors = true;
 		module.sendActuatorArmed(false);
 		module.mixing_output_to_run = &mixing_output;
 		mixing_output.updateSubscriptions(false);
@@ -629,8 +642,7 @@ TEST_F(OutputStallTest, stopsUntilDisarmed)
 	start(test_module, mixing_output);
 	test_module.sendActuatorArmed(true);
 
-	// no motor updates, but the thread runs: not a stall
-	px4_usleep(600000);
+	px4_usleep(1200000);
 	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
 
 	// short stall: the output is held
@@ -674,6 +686,65 @@ TEST_F(OutputStallTest, stopsUntilDisarmed)
 	px4_usleep(150000);
 	test_module.stall_ms = 500;
 	px4_usleep(700000);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+	stop(test_module, mixing_output);
+}
+
+TEST_F(OutputStallTest, noMotorCommands)
+{
+	// The thread runs, but whatever computes the motor commands does not, and there is no flight termination either
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	start(test_module, mixing_output);
+
+	// a long time without commands before arming does not count
+	test_module.repeat_motors = false;
+	px4_usleep(1000000);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(300000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	test_module.repeat_motors = true;
+	px4_usleep(300000);
+
+	// short gap: the output is held
+	test_module.repeat_motors = false;
+	px4_usleep(500000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+	test_module.repeat_motors = true;
+	px4_usleep(300000);
+
+	// 0.5 s + 0.3 s: stopped, also when the commands return. Repeating a command does not make it a new one
+	test_module.repeat_sample = true;
+	px4_usleep(1100000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	EXPECT_GT(test_module.num_stalled_outputs, 0);
+	test_module.repeat_sample = false;
+	px4_usleep(100000);
+	test_module.max_output = 0.f;
+	px4_usleep(300000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	EXPECT_EQ(test_module.max_output, FAILSAFE_VALUE);
+
+	// disarming works without commands too
+	test_module.repeat_motors = false;
+	px4_usleep(1000000);
+	test_module.sendActuatorArmed(false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.repeat_motors = true;
+	test_module.sendActuatorArmed(true);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// not needed after termination or kill
+	test_module.num_stalled_outputs = 0;
+	test_module.repeat_motors = false;
+	test_module.sendActuatorArmed(true, true);
+	px4_usleep(1100000);
+	test_module.sendActuatorArmed(true, false, true);
+	px4_usleep(1100000);
 	EXPECT_EQ(test_module.num_stalled_outputs, 0);
 	stop(test_module, mixing_output);
 }
@@ -831,6 +902,7 @@ TEST(OutputStallGuardTest, timing)
 	EXPECT_EQ(guard.triggerCount(), 1u);
 
 	// the thread recovers: it has to keep the outputs stopped until released
+	guard.startFrame();
 	guard.feed();
 	EXPECT_TRUE(guard.frameValid());
 	EXPECT_FALSE(guard.tick(now += dt));

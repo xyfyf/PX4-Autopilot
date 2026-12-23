@@ -33,7 +33,8 @@ parameters:
           Stalls of up to 1 second were recoverable in simulation, a lower value stops the motors
           in cases where the vehicle could have continued.
 
-          This does not cover missing sensor data, which leads to flight termination.
+          The same happens this time plus 0.5 seconds after the last motor command, if missing
+          sensor data did not lead to flight termination before.
 
           Values between 0 and 0.15 are treated as 0.15. Set to 0 to disable.
       type: float

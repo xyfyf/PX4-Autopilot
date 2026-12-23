@@ -263,6 +263,7 @@ private:
 
 	static void stallGuardTick(void *arg);
 	void updateStallValues();
+	bool motorCommandsOutdated();
 
 	/** Reports from another thread, as the one running the outputs is stalled */
 	class StallReporter : public px4::WorkItem
@@ -339,6 +340,11 @@ private:
 	OutputStallGuard _stall_guard;
 	StallReporter *_stall_reporter{nullptr};
 	bool _stall_guard_enabled{false};
+
+	/// The stall guard only starts to count after this: normally flight termination comes first if there are no new commands,
+	/// but it does not if e.g. a sensor driver blocks all threads with a lower priority
+	static constexpr hrt_abstime MOTOR_COMMAND_TIMEOUT = 500000;
+	hrt_abstime _motor_commands_required_since{0};
 	hrt_call _stall_guard_call{};
 	uint32_t _stall_reported_count{0}; ///< only accessed from the interrupt
 	uint16_t _stall_value[MAX_ACTUATORS] {}; ///< precomputed for the interrupt

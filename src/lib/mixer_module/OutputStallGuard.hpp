@@ -34,11 +34,12 @@
 /**
  * @file OutputStallGuard.hpp
  *
- * Detects that the thread driving the outputs does not run anymore while they are active. PWM timers keep generating the last
- * pulse width on their own, and neither termination nor the kill switch can get through a stalled output thread.
+ * Detects that the thread driving the outputs does not run anymore while they are active, or that it runs without getting
+ * new commands. PWM timers keep generating the last pulse width on their own, and neither termination nor the kill switch can
+ * get through a stalled output thread.
  *
  * tick() is called from a periodic timer interrupt, everything else from the output thread, in this order:
- * feed(), setActive(true) before writing outputs that can run a motor, write them if frameValid(), and only once safe
+ * startFrame(), feed(), setActive(true) before writing outputs that can run a motor, write them if frameValid(), and only once safe
  * outputs are written setActive(false) and release().
  */
 
@@ -59,14 +60,13 @@ public:
 		_timeout.store((timeout_us > 0 && timeout_us < MIN_TIMEOUT) ? MIN_TIMEOUT : timeout_us);
 	}
 
-	/** The output thread is alive and starts to compute new outputs */
-	void feed()
-	{
-		_feed_count.fetch_add(1);
-		_frame_trigger_count = _trigger_count.load();
-	}
+	/** The output thread starts to compute new outputs */
+	void startFrame() { _frame_trigger_count = _trigger_count.load(); }
 
-	/** @return false if the interrupt took over since feed(): the outputs computed since then are outdated, do not write them */
+	/** The output thread is alive and has up-to-date commands */
+	void feed() { _feed_count.fetch_add(1); }
+
+	/** @return false if the interrupt took over since startFrame(): the outputs computed since then are outdated, do not write them */
 	bool frameValid() const { return _frame_trigger_count == _trigger_count.load(); }
 
 	/** Watch the output thread */

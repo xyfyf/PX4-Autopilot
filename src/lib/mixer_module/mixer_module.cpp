@@ -256,6 +256,26 @@ void MixingOutput::updateStallValues()
 	}
 }
 
+bool MixingOutput::motorCommandsOutdated()
+{
+	const hrt_abstime now = hrt_absolute_time();
+
+	if (!_armed.armed || _armed.lockdown || _armed.kill || _armed.termination || _armed.in_esc_calibration_mode) {
+		_motor_commands_required_since = now; // the commands are not used
+	}
+
+	for (int i = 0; i < MAX_ACTUATORS && _function_allocated[i]; ++i) {
+		hrt_abstime last_command;
+
+		if (_function_allocated[i]->getLastCommandTime(last_command)
+		    && now > math::max(last_command, _motor_commands_required_since) + MOTOR_COMMAND_TIMEOUT) {
+			return true;
+		}
+	}
+
+	return false;
+}
+
 void MixingOutput::stallGuardTick(void *arg)
 {
 	// Interrupt context
@@ -278,10 +298,10 @@ void MixingOutput::stallGuardTick(void *arg)
 
 void MixingOutput::StallReporter::Run()
 {
-	PX4_ERR("output thread stalled, outputs stopped until disarmed");
+	PX4_ERR("output thread or motor commands stalled, outputs stopped until disarmed");
 	/* EVENT
 	 * @description
-	 * The thread driving the outputs did not run for longer than <param>OUT_STALL_T</param>.
+	 * The thread driving the outputs did not run or did not get new motor commands for longer than <param>OUT_STALL_T</param>.
 	 */
 	events::send(events::ID("mixer_output_stalled"), events::Log::Emergency, "Output thread stalled, outputs stopped");
 }
@@ -500,7 +520,7 @@ void MixingOutput::unregister()
 
 bool MixingOutput::update()
 {
-	_stall_guard.feed();
+	_stall_guard.startFrame();
 
 	// check arming state
 	if (_armed_sub.update(&_armed)) {
@@ -522,6 +542,10 @@ bool MixingOutput::update()
 	// update topics
 	for (int i = 0; i < MAX_ACTUATORS && _function_allocated[i]; ++i) {
 		_function_allocated[i]->update();
+	}
+
+	if (!motorCommandsOutdated()) {
+		_stall_guard.feed();
 	}
 
 	if (_has_backup_schedule) {
