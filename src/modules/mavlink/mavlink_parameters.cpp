@@ -631,12 +631,12 @@ MavlinkParametersManager::send_one()
 		} while (p != PARAM_INVALID && !param_used(p));
 
 		if (p != PARAM_INVALID) {
-			// send_param() returns 1 when there is no room in the TX buffer
-			// (p is valid here). Retry this one next time rather than dropping
+			// send_param() returns 3 when there is no room in the TX buffer
+			// for the whole frame. Retry this one next time rather than dropping
 			// it silently, the index was already advanced. Any other failure
 			// will not clear by retrying, so skip the parameter instead of
 			// stalling the dump on it.
-			if (send_param(p) == 1) {
+			if (send_param(p) == 3) {
 				_send_all_index--;
 				return false;
 			}
@@ -663,7 +663,7 @@ MavlinkParametersManager::send_param(param_t param, int component_id)
 	}
 
 	/* no free TX buf to send this param */
-	if (_mavlink.get_free_tx_buf() < MAVLINK_MSG_ID_PARAM_VALUE_LEN) {
+	if (_mavlink.get_free_tx_buf() < get_size()) {
 		/* distinct from 1 (PARAM_INVALID) so callers do not report
 		 * MAV_PARAM_ERROR_DOES_NOT_EXIST for an existing param
 		 */

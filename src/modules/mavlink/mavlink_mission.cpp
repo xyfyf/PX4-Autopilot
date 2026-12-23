@@ -982,6 +982,14 @@ MavlinkMissionManager::handle_mission_count(const mavlink_message_t *msg)
 	mavlink_msg_mission_count_decode(msg, &wpc);
 
 	if (CHECK_SYSID_COMPID_MISSION(wpc)) {
+		if (_state == MAVLINK_WPM_STATE_GETLIST && _transfer_seq == 0
+		    && msg->sysid == _transfer_partner_sysid && msg->compid == _transfer_partner_compid
+		    && (wpc.count != _transfer_count || wpc.mission_type != _mission_type)) {
+			// Not a repetition but a different upload from the same partner: start over with the new count
+			switch_to_idle_state();
+			_transfer_in_progress = false;
+		}
+
 		if (_state == MAVLINK_WPM_STATE_IDLE) {
 			_time_last_recv = hrt_absolute_time();
 
@@ -1734,9 +1742,16 @@ MavlinkMissionManager::parse_mavlink_mission_item(const mavlink_mission_item_t *
 
 		switch (mavlink_mission_item->command) {
 		case MAV_CMD_DO_JUMP:
-			// The repeat count is an integer carried in a float. One the uint16_t field cannot hold (negative,
-			// above 65535 or NaN) is rejected rather than narrowed to a different count.
-			if (!(mavlink_mission_item->param2 >= 0.f && mavlink_mission_item->param2 <= static_cast<float>(UINT16_MAX))) {
+
+			// The target and the repeat count are integers carried in floats. A value the integer fields cannot
+			// hold (fraction, out of range or NaN) is rejected rather than narrowed to a different one.
+			if (!(mavlink_mission_item->param1 >= 0.f && mavlink_mission_item->param1 <= static_cast<float>(INT16_MAX)
+			      && floorf(mavlink_mission_item->param1) >= mavlink_mission_item->param1)) {
+				return MAV_MISSION_INVALID_PARAM1;
+			}
+
+			if (!(mavlink_mission_item->param2 >= 0.f && mavlink_mission_item->param2 <= static_cast<float>(UINT16_MAX)
+			      && floorf(mavlink_mission_item->param2) >= mavlink_mission_item->param2)) {
 				return MAV_MISSION_INVALID_PARAM2;
 			}
 
