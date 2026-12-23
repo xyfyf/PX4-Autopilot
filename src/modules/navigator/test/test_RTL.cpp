@@ -1789,16 +1789,18 @@ TEST_F(RTLTest, DirectReturnStaysIdleAfterFinishedLanding)
 
 	rtl_direct.run(true);
 	ASSERT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_LAND);
+	ASSERT_TRUE(rtl_direct.isLanding());
 
 	publishVehicleStatus(false, vehicle_status_s::VEHICLE_TYPE_ROTARY_WING,
 			     vehicle_status_s::NAVIGATION_STATE_AUTO_RTL, vehicle_status_s::ARMING_STATE_ARMED);
 	publishLandDetected(true);
 	_navigator.get_land_detected()->landed = true;
 	rtl_direct.run(true);
-	ASSERT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_IDLE);
+	ASSERT_FALSE(rtl_direct.isLanding());
 
 	publishLandDetected(false);
 	_navigator.get_land_detected()->landed = false;
 	rtl_direct.run(true);
-	EXPECT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_IDLE);
+	// The land setpoint is kept, a restarted Return would replace it by a climb
+	EXPECT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_LAND);
 }
