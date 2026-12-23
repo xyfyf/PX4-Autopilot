@@ -34,6 +34,7 @@
 #pragma once
 
 #include "actuator_test.hpp"
+#include "OutputStallGuard.hpp"
 
 #include "functions/FunctionActuatorSet.hpp"
 #include "functions/FunctionConstantMax.hpp"
@@ -94,6 +95,13 @@ public:
 	 * Drivers whose output range depends on reversibility must update it here, not from their Run().
 	 */
 	virtual void reversibleMaskChanged(uint32_t reversible_mask) {}
+
+	/**
+	 * Called repeatedly from INTERRUPT context while armed and the thread running the outputs is stalled.
+	 * Requires MixingOutput::enableStallGuard(). Write the values directly to the hardware.
+	 * @param failsafe_values failsafe value of each output, only valid for outputs with a function set
+	 */
+	virtual void stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs) {}
 };
 
 /**
@@ -178,6 +186,12 @@ public:
 	void setAllCenterValues(uint16_t value);
 	void setAllMaxValues(uint16_t value);
 
+	/**
+	 * Set the outputs to their failsafe value from a timer interrupt if the thread calling update() stalls while armed.
+	 * For drivers where the hardware keeps generating the last output on its own. Requires stalledOutputs().
+	 */
+	void enableStallGuard();
+
 	/** Disarmed values: disarmedValue < minValue needs to hold */
 	uint16_t &disarmedValue(int index) { return _disarmed_value[index]; }
 	uint16_t &minValue(int index) { return _min_value[index]; }
@@ -235,6 +249,18 @@ private:
 	void limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updates);
 
 	void output_limit_calc(const bool armed, const int num_channels, const float outputs[MAX_ACTUATORS]);
+
+	static void stallGuardTick(void *arg);
+	void updateStallFailsafeValues();
+
+	/** Reports from another thread, as the one running the outputs is stalled */
+	class StallReporter : public px4::WorkItem
+	{
+	public:
+		StallReporter() : px4::WorkItem("output_stall", px4::wq_configurations::lp_default) {}
+	private:
+		void Run() override;
+	};
 
 	struct ParamHandles {
 		param_t function{PARAM_INVALID};
@@ -298,6 +324,13 @@ private:
 	param_t _param_handle_rev_range{PARAM_INVALID};
 	hrt_abstime _lowrate_schedule_interval{300_ms};
 	ActuatorTest _actuator_test{_function_assignment};
+
+	OutputStallGuard _stall_guard;
+	StallReporter *_stall_reporter{nullptr}; ///< set if the stall guard is enabled
+	hrt_call _stall_guard_call{};
+	uint32_t _stall_reported_count{0}; ///< only accessed from the interrupt
+	uint16_t _stall_failsafe_value[MAX_ACTUATORS] {}; ///< precomputed for the interrupt
+	bool _stall_latched{false};
 	uint32_t _reversible_mask{0}; ///< per-output bits. If set, the output is configured to be reversible (motors only)
 	bool _was_all_disabled{false};
 
@@ -306,6 +339,7 @@ private:
 
 	DEFINE_PARAMETERS(
 		(ParamInt<px4::params::MC_AIRMODE>) _param_mc_airmode,   ///< multicopter air-mode
-		(ParamFloat<px4::params::THR_MDL_FAC>) _param_thr_mdl_fac ///< thrust to motor control signal modelling factor
+		(ParamFloat<px4::params::THR_MDL_FAC>) _param_thr_mdl_fac, ///< thrust to motor control signal modelling factor
+		(ParamFloat<px4::params::OUT_STALL_T>) _param_out_stall_t  ///< output stall timeout
 	)
 };

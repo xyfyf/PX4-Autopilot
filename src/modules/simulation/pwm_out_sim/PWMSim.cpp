@@ -52,6 +52,11 @@ PWMSim::PWMSim(bool hil_mode_enabled) :
 	_mixing_output.setAllMaxValues(PWM_SIM_PWM_MAX_MAGIC);
 
 	_mixing_output.setIgnoreLockdown(hil_mode_enabled);
+
+#if defined(__PX4_POSIX) && !defined(ENABLE_LOCKSTEP_SCHEDULER)
+	// Publishes from the timer callback. With lockstep the time stops together with the outputs
+	_mixing_output.enableStallGuard();
+#endif
 }
 
 PWMSim::~PWMSim()
@@ -96,6 +101,18 @@ bool PWMSim::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 	}
 
 	return false;
+}
+
+void PWMSim::stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs)
+{
+	float outputs[MAX_ACTUATORS] {};
+
+	for (unsigned i = 0; i < num_outputs; i++) {
+		// below the minimum the motors are stopped, which is 0 for the simulators and not a negative thrust
+		outputs[i] = math::max(failsafe_values[i], PWM_SIM_PWM_MIN_MAGIC);
+	}
+
+	updateOutputs(outputs, num_outputs, 1);
 }
 
 void PWMSim::Run()

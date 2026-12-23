@@ -34,6 +34,7 @@
 #include "mixer_module.hpp"
 
 #include <uORB/Publication.hpp>
+#include <px4_platform_common/events.h>
 #include <px4_platform_common/log.h>
 
 using namespace time_literals;
@@ -101,6 +102,9 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 
 MixingOutput::~MixingOutput()
 {
+	hrt_cancel(&_stall_guard_call);
+	delete _stall_reporter;
+
 	perf_free(_control_latency_perf);
 	px4_sem_destroy(&_lock);
 
@@ -134,6 +138,10 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 
 void MixingOutput::printStatus() const
 {
+	if (_stall_reporter) {
+		PX4_INFO("Output stalls: %" PRIu32 "%s", _stall_guard.triggerCount(), _stall_latched ? " (stopped until disarmed)" : "");
+	}
+
 	PX4_INFO("Param prefix: %s", _param_prefix);
 	perf_print_counter(_control_latency_perf);
 
@@ -205,6 +213,58 @@ void MixingOutput::updateParams()
 	if (function_changed) {
 		_need_function_update = true;
 	}
+
+	_stall_guard.setTimeout(_param_out_stall_t.get() > 0.f ? (uint32_t)(_param_out_stall_t.get() * 1e6f) : 0);
+	updateStallFailsafeValues();
+}
+
+void MixingOutput::enableStallGuard()
+{
+	if (_stall_reporter == nullptr) {
+		_stall_reporter = new StallReporter();
+
+		if (_stall_reporter == nullptr) {
+			PX4_ERR("stall guard alloc failed");
+			return;
+		}
+
+		hrt_call_every(&_stall_guard_call, OutputStallGuard::TICK_INTERVAL, OutputStallGuard::TICK_INTERVAL,
+			       &MixingOutput::stallGuardTick, this);
+	}
+}
+
+void MixingOutput::updateStallFailsafeValues()
+{
+	for (int i = 0; i < _max_num_outputs; i++) {
+		_stall_failsafe_value[i] = (uint16_t)lroundf(actualFailsafeValue(i));
+	}
+}
+
+void MixingOutput::stallGuardTick(void *arg)
+{
+	// Interrupt context
+	MixingOutput *mixing_output = static_cast<MixingOutput *>(arg);
+
+	if (mixing_output->_stall_guard.tick(hrt_absolute_time())) {
+		mixing_output->_interface.stalledOutputs(mixing_output->_stall_failsafe_value, mixing_output->_max_num_outputs);
+
+		const uint32_t trigger_count = mixing_output->_stall_guard.triggerCount();
+
+		if (trigger_count != mixing_output->_stall_reported_count) {
+			mixing_output->_stall_reported_count = trigger_count;
+			mixing_output->_stall_reporter->ScheduleNow();
+		}
+	}
+}
+
+void MixingOutput::StallReporter::Run()
+{
+	PX4_ERR("output thread stalled, outputs set to failsafe");
+	/* EVENT
+	 * @description
+	 * The thread driving the outputs did not run for longer than <param>OUT_STALL_T</param>.
+	 */
+	events::send(events::ID("mixer_output_stalled"), events::Log::Emergency, "Output thread stalled, motors stopped");
 }
 
 void MixingOutput::cleanupFunctions()
@@ -352,6 +412,7 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	setMaxTopicUpdateRate(_max_topic_update_interval_us);
 	_need_function_update = false;
+	updateStallFailsafeValues();
 
 	_actuator_test.reset();
 
@@ -433,6 +494,8 @@ bool MixingOutput::update()
 		_throttle_armed = (_armed.armed && !_armed.lockdown) || _armed.in_esc_calibration_mode;
 	}
 
+	_stall_latched = _stall_guard.feed(_throttle_armed) && _stall_reporter != nullptr;
+
 	// only used for sitl with lockstep
 	bool has_updates = _subscription_callback && _subscription_callback->updated();
 
@@ -499,8 +562,8 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 			_current_output_value[i] = _disarmed_value[i];
 		}
 
-	} else if (_armed.termination) {
-		// Overwrite outputs with _failsafe_value when terminated
+	} else if (_armed.termination || _stall_latched) {
+		// Overwrite outputs with _failsafe_value when terminated or after a long stall of this thread
 		for (size_t i = 0; i < _max_num_outputs; i++) {
 			_current_output_value[i] = actualFailsafeValue(i);
 		}

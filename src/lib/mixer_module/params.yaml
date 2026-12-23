@@ -19,3 +19,29 @@ parameters:
         1: Roll/Pitch
         2: Roll/Pitch/Yaw
       default: 0
+    OUT_STALL_T:
+      description:
+        short: Output stall timeout
+        long: |-
+          If the thread driving the PWM outputs does not run for this time while armed, a timer
+          interrupt sets the outputs to their failsafe value (by default motors stop). Without it
+          the motors keep the last command, and neither flight termination nor the kill switch
+          has an effect.
+
+          Control resumes if the thread recovers within 1 second after that and flight termination
+          was not triggered (which happens after 1 second without angular velocity), otherwise the
+          outputs stay at the failsafe value until disarmed.
+
+          Stalls of up to 1 second were recoverable in simulation, a lower value stops the motors
+          in cases where the vehicle could have continued.
+
+          This does not cover missing sensor data, which leads to flight termination.
+
+          Values between 0 and 0.15 are treated as 0.15. Set to 0 to disable.
+      type: float
+      default: 1.0
+      min: 0.0
+      max: 5.0
+      unit: s
+      decimal: 2
+      increment: 0.05

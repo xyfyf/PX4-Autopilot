@@ -97,9 +97,23 @@ public:
 	{
 		was_scheduled = true;
 
+		if (stall_ms > 0) {
+			px4_usleep(stall_ms * 1000);
+			stall_ms = 0;
+		}
+
 		if (mixing_output_to_run) {
 			mixing_output_to_run->update();
 		}
+	}
+
+	void stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs_) override
+	{
+		for (unsigned i = 0; i < num_outputs_; ++i) {
+			outputs[i] = failsafe_values[i];
+		}
+
+		++num_stalled_outputs;
 	}
 
 	bool updateOutputs(float outputs_[MAX_ACTUATORS], unsigned num_outputs_, unsigned num_control_groups_updated) override
@@ -187,6 +201,8 @@ public:
 	int num_updates{0};
 	bool was_scheduled{false};
 	bool mixer_changed{false};
+	volatile int stall_ms{0}; ///< block the next Run() for this long
+	volatile int num_stalled_outputs{0};
 	MixingOutput *mixing_output_to_run{nullptr}; ///< if set, updated from Run() like in an output driver
 
 private:
@@ -487,20 +503,42 @@ TEST_F(MixerModuleTest, prearm)
 	EXPECT_FALSE(test_module.was_scheduled);
 }
 
-TEST_F(MixerModuleTest, terminationWithoutMotorUpdates)
+/** Keeps the work queue thread alive between tests, it exits with its last work item */
+class WorkQueueKeeper : public px4::WorkItem
 {
-	// If the controllers stop (e.g. no gyro data), actuator_motors is not published anymore and the callback never
-	// comes. The backup schedule must still apply termination, instead of holding the last motor command.
+public:
+	WorkQueueKeeper() : px4::WorkItem("wq_keeper", px4::wq_configurations::hp_default) {}
+	void Run() override {}
+};
+
+static void startWorkQueues()
+{
 	// The gtest harness starts no platform threads, the delayed schedule needs the hrt worker and the work queues.
-	hrt_init();
-	hrt_work_queue_init();
-	ASSERT_EQ(px4::WorkQueueManagerStart(), 0);
+	static bool started = false;
+
+	if (!started) {
+		hrt_init();
+		hrt_work_queue_init();
+		ASSERT_EQ(px4::WorkQueueManagerStart(), 0);
+		started = true;
+	}
+
 	const hrt_abstime wq_wait_start = hrt_absolute_time();
 
 	while (px4::WorkQueueFindOrCreate(px4::wq_configurations::hp_default) == nullptr) {
 		ASSERT_LT(hrt_elapsed_time(&wq_wait_start), 10_s) << "work queue manager did not start";
 		px4_usleep(100_ms);
 	}
+
+	static WorkQueueKeeper *keeper = new WorkQueueKeeper();
+	ASSERT_NE(keeper, nullptr);
+}
+
+TEST_F(MixerModuleTest, terminationWithoutMotorUpdates)
+{
+	// If the controllers stop (e.g. no gyro data), actuator_motors is not published anymore and the callback never
+	// comes. The backup schedule must still apply termination, instead of holding the last motor command.
+	startWorkQueues();
 
 	OutputModuleTest test_module;
 	test_module.configureFunctions({(int)OutputFunction::Motor1});
@@ -530,6 +568,130 @@ TEST_F(MixerModuleTest, terminationWithoutMotorUpdates)
 	test_module.ScheduleClear();
 	px4_usleep(100000);
 	test_module.mixing_output_to_run = nullptr;
+}
+
+TEST_F(MixerModuleTest, stalledOutputThread)
+{
+	startWorkQueues();
+
+	const float timeout = 0.3f;
+	param_set(param_find("OUT_STALL_T"), &timeout);
+
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	mixing_output.setAllDisarmedValues(DISARMED_VALUE);
+	mixing_output.setAllFailsafeValues(FAILSAFE_VALUE);
+	mixing_output.setAllMinValues(MIN_VALUE);
+	mixing_output.setAllMaxValues(MAX_VALUE);
+	mixing_output.enableStallGuard();
+
+	test_module.sendMotors({1.f});
+	test_module.sendActuatorArmed(true);
+	test_module.mixing_output_to_run = &mixing_output;
+	mixing_output.updateSubscriptions(false);
+
+	// no motor updates, but the thread runs: not a stall
+	px4_usleep(600000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+
+	// short stall: the output is held
+	test_module.stall_ms = 150;
+	px4_usleep(400000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+
+	// longer than the timeout: failsafe during the stall, control resumes after it
+	test_module.stall_ms = 700;
+	px4_usleep(600000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	EXPECT_GT(test_module.num_stalled_outputs, 0);
+	px4_usleep(400000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// much longer: stays at failsafe even if the thread recovers...
+	test_module.stall_ms = 1700;
+	px4_usleep(2200000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+
+	// ...until disarmed
+	test_module.sendActuatorArmed(false);
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// a stall while disarmed is harmless
+	test_module.sendActuatorArmed(false);
+	px4_usleep(200000);
+	test_module.num_stalled_outputs = 0;
+	test_module.stall_ms = 600;
+	px4_usleep(800000);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+
+	mixing_output.unregister();
+	test_module.ScheduleClear();
+	px4_usleep(100000);
+	test_module.mixing_output_to_run = nullptr;
+}
+
+TEST(OutputStallGuardTest, timing)
+{
+	OutputStallGuard guard;
+	guard.setTimeout(500000);
+	hrt_abstime now = 1000000;
+	const hrt_abstime dt = OutputStallGuard::TICK_INTERVAL;
+	guard.tick(now);
+	guard.feed(true);
+
+	auto run = [&](hrt_abstime duration, bool feed) {
+		bool active = false;
+
+		for (hrt_abstime t = 0; t < duration; t += dt) {
+			now += dt;
+
+			if (feed) { guard.feed(true); }
+
+			active = guard.tick(now);
+		}
+
+		return active;
+	};
+
+	EXPECT_FALSE(run(10000000, true));
+	EXPECT_FALSE(run(490000, false));
+	EXPECT_TRUE(run(40000, false));
+	EXPECT_FALSE(guard.feed(true)); // recovered in time
+	EXPECT_FALSE(guard.tick(now += dt));
+	EXPECT_EQ(guard.triggerCount(), 1u);
+
+	// whole CPU stopped for 3 s, then the periodic timer catches up with a burst: not a stall of the output thread
+	now += 3000000;
+
+	for (int i = 0; i < 300; ++i) {
+		EXPECT_FALSE(guard.tick(now += 2));
+	}
+
+	guard.feed(true);
+	EXPECT_FALSE(guard.tick(now += dt));
+
+	// latched after the timeout + 1 s, released by disarming
+	EXPECT_TRUE(run(1600000, false));
+	EXPECT_TRUE(guard.feed(true));
+	EXPECT_FALSE(guard.feed(false));
+	EXPECT_FALSE(guard.feed(true));
+
+	// disabled
+	guard.setTimeout(0);
+	EXPECT_FALSE(run(5000000, false));
+
+	// too short for the 50 ms backup schedule: limited
+	guard.setTimeout(20000);
+	guard.feed(true);
+	EXPECT_FALSE(run(100000, false));
+	EXPECT_TRUE(run(100000, false));
 }
 
 class TestMixingOutput : public MixingOutput

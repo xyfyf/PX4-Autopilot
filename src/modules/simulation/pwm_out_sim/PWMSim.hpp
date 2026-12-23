@@ -74,6 +74,8 @@ public:
 
 	bool updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, unsigned num_control_groups_updated) override;
 
+	void stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs) override;
+
 private:
 	void Run() override;
 

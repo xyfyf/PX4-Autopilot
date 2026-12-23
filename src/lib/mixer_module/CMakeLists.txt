@@ -59,6 +59,7 @@ px4_add_library(mixer_module
 	actuator_test.hpp
 	mixer_module.cpp
 	mixer_module.hpp
+	OutputStallGuard.hpp
 	)
 set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES ${CMAKE_CURRENT_SOURCE_DIR}/motor_params.yaml)
 set_property(GLOBAL APPEND PROPERTY PX4_MODULE_CONFIG_FILES ${CMAKE_CURRENT_SOURCE_DIR}/params.yaml)

@@ -45,6 +45,9 @@ PWMOut::PWMOut() :
 
 	// Getting initial parameter values
 	update_params();
+
+	// The timers keep generating the last pulse width without this thread
+	_mixing_output.enableStallGuard();
 }
 
 PWMOut::~PWMOut()
@@ -151,6 +154,19 @@ bool PWMOut::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 	}
 
 	return true;
+}
+
+void PWMOut::stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs)
+{
+	// Interrupt context. Only write the compare registers: keeps the pulses, which stops the motors right away
+	// independent of the ESC signal timeout. In Oneshot mode there are no pulses anymore without a trigger.
+	if (_pwm_initialized) {
+		for (unsigned i = 0; i < num_outputs; i++) {
+			if (_pwm_mask & (1 << i)) {
+				up_pwm_servo_set(i, _mixing_output.isFunctionSet(i) ? failsafe_values[i] : 0);
+			}
+		}
+	}
 }
 
 void PWMOut::Run()
