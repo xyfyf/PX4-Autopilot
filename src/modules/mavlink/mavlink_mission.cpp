@@ -1734,6 +1734,12 @@ MavlinkMissionManager::parse_mavlink_mission_item(const mavlink_mission_item_t *
 
 		switch (mavlink_mission_item->command) {
 		case MAV_CMD_DO_JUMP:
+			// The repeat count is an integer carried in a float. One the uint16_t field cannot hold (negative,
+			// above 65535 or NaN) is rejected rather than narrowed to a different count.
+			if (!(mavlink_mission_item->param2 >= 0.f && mavlink_mission_item->param2 <= static_cast<float>(UINT16_MAX))) {
+				return MAV_MISSION_INVALID_PARAM2;
+			}
+
 			mission_item->nav_cmd = NAV_CMD_DO_JUMP;
 			mission_item->do_jump_mission_index = mavlink_mission_item->param1;
 			mission_item->do_jump_current_count = 0;
