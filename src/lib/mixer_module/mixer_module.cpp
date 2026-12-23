@@ -102,7 +102,7 @@ MixingOutput::MixingOutput(const char *param_prefix, uint8_t max_num_outputs, Ou
 
 MixingOutput::~MixingOutput()
 {
-	hrt_cancel(&_stall_guard_call);
+	disableStallGuard();
 	delete _stall_reporter;
 
 	perf_free(_control_latency_perf);
@@ -138,8 +138,9 @@ void MixingOutput::initParamHandles(const uint8_t instance_start)
 
 void MixingOutput::printStatus() const
 {
-	if (_stall_reporter) {
-		PX4_INFO("Output stalls: %" PRIu32 "%s", _stall_guard.triggerCount(), _stall_latched ? " (stopped until disarmed)" : "");
+	if (_stall_guard_enabled) {
+		PX4_INFO("Output stalls: %" PRIu32 "%s", _stall_guard.triggerCount(),
+			 _stall_guard.latched() ? " (stopped until disarmed)" : "");
 	}
 
 	PX4_INFO("Param prefix: %s", _param_prefix);
@@ -214,29 +215,44 @@ void MixingOutput::updateParams()
 		_need_function_update = true;
 	}
 
-	_stall_guard.setTimeout(_param_out_stall_t.get() > 0.f ? (uint32_t)(_param_out_stall_t.get() * 1e6f) : 0);
-	updateStallFailsafeValues();
+	if (PX4_ISFINITE(_param_out_stall_t.get())) {
+		const float timeout_s = math::min(_param_out_stall_t.get(), 5.f);
+		_stall_guard.setTimeout(timeout_s > 0.f ? math::max((uint32_t)(timeout_s * 1e6f), (uint32_t)1) : 0);
+	}
+
+	updateStallValues();
 }
 
 void MixingOutput::enableStallGuard()
 {
-	if (_stall_reporter == nullptr) {
+	if (!_stall_guard_enabled) {
+		// the guard works without the reporter too
 		_stall_reporter = new StallReporter();
-
-		if (_stall_reporter == nullptr) {
-			PX4_ERR("stall guard alloc failed");
-			return;
-		}
+		_stall_guard_enabled = true;
 
 		hrt_call_every(&_stall_guard_call, OutputStallGuard::TICK_INTERVAL, OutputStallGuard::TICK_INTERVAL,
 			       &MixingOutput::stallGuardTick, this);
 	}
 }
 
-void MixingOutput::updateStallFailsafeValues()
+void MixingOutput::disableStallGuard()
 {
+	hrt_cancel(&_stall_guard_call);
+	_stall_guard_enabled = false;
+}
+
+void MixingOutput::updateStallValues()
+{
+	// The failsafe value can also trigger a parachute: only use it in the air. It must not override a kill either
+	const bool use_failsafe = _armed.armed && !_armed.kill && !_armed.lockdown;
+
 	for (int i = 0; i < _max_num_outputs; i++) {
-		_stall_failsafe_value[i] = (uint16_t)lroundf(actualFailsafeValue(i));
+		if (_functions[i]) {
+			_stall_value[i] = use_failsafe ? (uint16_t)lroundf(actualFailsafeValue(i)) : _disarmed_value[i];
+
+		} else {
+			_stall_value[i] = 0;
+		}
 	}
 }
 
@@ -246,25 +262,28 @@ void MixingOutput::stallGuardTick(void *arg)
 	MixingOutput *mixing_output = static_cast<MixingOutput *>(arg);
 
 	if (mixing_output->_stall_guard.tick(hrt_absolute_time())) {
-		mixing_output->_interface.stalledOutputs(mixing_output->_stall_failsafe_value, mixing_output->_max_num_outputs);
+		mixing_output->_interface.stalledOutputs(mixing_output->_stall_value, mixing_output->_max_num_outputs);
 
 		const uint32_t trigger_count = mixing_output->_stall_guard.triggerCount();
 
 		if (trigger_count != mixing_output->_stall_reported_count) {
 			mixing_output->_stall_reported_count = trigger_count;
-			mixing_output->_stall_reporter->ScheduleNow();
+
+			if (mixing_output->_stall_reporter) {
+				mixing_output->_stall_reporter->ScheduleNow();
+			}
 		}
 	}
 }
 
 void MixingOutput::StallReporter::Run()
 {
-	PX4_ERR("output thread stalled, outputs set to failsafe");
+	PX4_ERR("output thread stalled, outputs stopped until disarmed");
 	/* EVENT
 	 * @description
 	 * The thread driving the outputs did not run for longer than <param>OUT_STALL_T</param>.
 	 */
-	events::send(events::ID("mixer_output_stalled"), events::Log::Emergency, "Output thread stalled, motors stopped");
+	events::send(events::ID("mixer_output_stalled"), events::Log::Emergency, "Output thread stalled, outputs stopped");
 }
 
 void MixingOutput::cleanupFunctions()
@@ -412,7 +431,7 @@ bool MixingOutput::updateSubscriptions(bool allow_wq_switch)
 
 	setMaxTopicUpdateRate(_max_topic_update_interval_us);
 	_need_function_update = false;
-	updateStallFailsafeValues();
+	updateStallValues();
 
 	_actuator_test.reset();
 
@@ -481,6 +500,8 @@ void MixingOutput::unregister()
 
 bool MixingOutput::update()
 {
+	_stall_guard.feed();
+
 	// check arming state
 	if (_armed_sub.update(&_armed)) {
 		_armed.in_esc_calibration_mode &= _support_esc_calibration;
@@ -492,10 +513,8 @@ bool MixingOutput::update()
 		/* Update the armed status and check that we're not locked down.
 		 * We also need to arm throttle for the ESC calibration. */
 		_throttle_armed = (_armed.armed && !_armed.lockdown) || _armed.in_esc_calibration_mode;
+		updateStallValues();
 	}
-
-	// motors can also run while disarmed, for an actuator test
-	_stall_latched = _stall_guard.feed(_throttle_armed || _actuator_test.inTestMode()) && _stall_reporter != nullptr;
 
 	// only used for sitl with lockstep
 	bool has_updates = _subscription_callback && _subscription_callback->updated();
@@ -511,6 +530,10 @@ bool MixingOutput::update()
 
 	// check for actuator test
 	_actuator_test.update(_max_num_outputs, _param_thr_mdl_fac.get());
+
+	if (_stall_guard.latched()) {
+		_actuator_test.reset(); // needs a new command after a stall
+	}
 
 	// get output values
 	float outputs[MAX_ACTUATORS];
@@ -540,6 +563,15 @@ bool MixingOutput::update()
 		_interface.reversibleMaskChanged(_reversible_mask);
 	}
 
+	// Motors can also run while disarmed, for an actuator test. Start watching before the outputs are written, and only stop
+	// after safe ones are
+	const bool can_run = !all_disabled && !_armed.lockdown && !_armed.kill
+			     && (_throttle_armed || _actuator_test.inTestMode());
+
+	if (can_run) {
+		_stall_guard.setActive(true);
+	}
+
 	// Send output if any function mapped or one last disabling sample
 	if (!all_disabled || !_was_all_disabled) {
 		if (!_armed.armed && !_armed.kill) {
@@ -550,6 +582,15 @@ bool MixingOutput::update()
 	}
 
 	_was_all_disabled = all_disabled;
+
+	if (!can_run && _stall_guard.frameValid()) {
+		_stall_guard.setActive(false);
+
+		// kill and lockdown are not enough: they can be reverted in the air
+		if (!_armed.armed && !_armed.in_esc_calibration_mode) {
+			_stall_guard.release();
+		}
+	}
 
 	return true;
 }
@@ -563,8 +604,15 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 			_current_output_value[i] = _disarmed_value[i];
 		}
 
-	} else if (_armed.termination || _stall_latched) {
-		// Overwrite outputs with _failsafe_value when terminated or after a long stall of this thread
+	} else if (_stall_guard.latched() && !_armed.armed) {
+		for (size_t i = 0; i < _max_num_outputs; i++) {
+			_current_output_value[i] = _disarmed_value[i];
+		}
+
+		_output_state = OutputLimitState::OFF;
+
+	} else if (_armed.termination || _stall_guard.latched()) {
+		// Overwrite outputs with _failsafe_value when terminated or after a stall of this thread
 		for (size_t i = 0; i < _max_num_outputs; i++) {
 			_current_output_value[i] = actualFailsafeValue(i);
 		}
@@ -577,7 +625,7 @@ MixingOutput::limitAndUpdateOutputs(float outputs[MAX_ACTUATORS], bool has_updat
 	// We must calibrate the PWM and Oneshot ESCs to a consistent range of 1000-2000us (gets mapped to 125-250us for Oneshot)
 	// Doing so makes calibrations consistent among different configurations and hence PWM minimum and maximum have a consistent effect
 	// hence the defaults for these parameters also make most setups work out of the box
-	if (_armed.in_esc_calibration_mode) {
+	if (_armed.in_esc_calibration_mode && !_stall_guard.latched()) {
 		static constexpr float PWM_CALIBRATION_LOW = 1000.f;
 		static constexpr float PWM_CALIBRATION_HIGH = 2000.f;
 

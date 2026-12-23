@@ -107,10 +107,10 @@ public:
 		}
 	}
 
-	void stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs_) override
+	void stalledOutputs(const uint16_t values[MAX_ACTUATORS], unsigned num_outputs_) override
 	{
 		for (unsigned i = 0; i < num_outputs_; ++i) {
-			outputs[i] = failsafe_values[i];
+			outputs[i] = values[i];
 		}
 
 		++num_stalled_outputs;
@@ -118,7 +118,18 @@ public:
 
 	bool updateOutputs(float outputs_[MAX_ACTUATORS], unsigned num_outputs_, unsigned num_control_groups_updated) override
 	{
+		if (stall_in_output_ms > 0) { // the outputs are computed, but not written yet
+			px4_usleep(stall_in_output_ms * 1000);
+			stall_in_output_ms = 0;
+		}
+
+		if (mixing_output_to_run && !mixing_output_to_run->outputsValid()) {
+			++num_outdated_outputs;
+			return false;
+		}
+
 		memcpy(outputs, outputs_, sizeof(outputs));
+		max_output = math::max(max_output, outputs[0]);
 		num_outputs = num_outputs_;
 		++num_updates;
 		return true;
@@ -177,7 +188,8 @@ public:
 		_actuator_test_pub.publish(actuator_test);
 	}
 
-	void sendActuatorArmed(bool armed, bool termination = false, bool kill = false, bool prearm = false)
+	void sendActuatorArmed(bool armed, bool termination = false, bool kill = false, bool prearm = false,
+			       bool esc_calibration = false)
 	{
 		actuator_armed_s actuator_armed{};
 		actuator_armed.timestamp = hrt_absolute_time();
@@ -185,6 +197,7 @@ public:
 		actuator_armed.termination = termination;
 		actuator_armed.kill = kill;
 		actuator_armed.prearmed = prearm;
+		actuator_armed.in_esc_calibration_mode = esc_calibration;
 		_actuator_armed_pub.publish(actuator_armed);
 	}
 
@@ -202,7 +215,10 @@ public:
 	bool was_scheduled{false};
 	bool mixer_changed{false};
 	volatile int stall_ms{0}; ///< block the next Run() for this long
+	volatile int stall_in_output_ms{0}; ///< block the next updateOutputs() for this long
 	volatile int num_stalled_outputs{0};
+	volatile int num_outdated_outputs{0};
+	float max_output{0.f}; ///< highest value of the first output written by the output thread
 	MixingOutput *mixing_output_to_run{nullptr}; ///< if set, updated from Run() like in an output driver
 
 private:
@@ -570,31 +586,52 @@ TEST_F(MixerModuleTest, terminationWithoutMotorUpdates)
 	test_module.mixing_output_to_run = nullptr;
 }
 
-TEST_F(MixerModuleTest, stalledOutputThread)
+class OutputStallTest : public MixerModuleTest
 {
-	startWorkQueues();
+public:
+	void start(OutputModuleTest &module, MixingOutput &mixing_output, uint16_t failsafe = FAILSAFE_VALUE)
+	{
+		mixing_output.setAllDisarmedValues(DISARMED_VALUE);
+		mixing_output.setAllFailsafeValues(failsafe);
+		mixing_output.setAllMinValues(MIN_VALUE);
+		mixing_output.setAllMaxValues(MAX_VALUE);
+		mixing_output.enableStallGuard();
+		module.sendMotors({1.f});
+		module.sendActuatorArmed(false);
+		module.mixing_output_to_run = &mixing_output;
+		mixing_output.updateSubscriptions(false);
+		px4_usleep(150000);
+	}
 
-	const float timeout = 0.3f;
-	param_set(param_find("OUT_STALL_T"), &timeout);
+	void stop(OutputModuleTest &module, MixingOutput &mixing_output)
+	{
+		mixing_output.disableStallGuard();
+		mixing_output.unregister();
+		module.ScheduleClear();
+		px4_usleep(100000);
+		module.mixing_output_to_run = nullptr;
+	}
 
+	void SetUp() override
+	{
+		MixerModuleTest::SetUp();
+		startWorkQueues();
+		const float timeout = 0.3f;
+		param_set(param_find("OUT_STALL_T"), &timeout);
+	}
+};
+
+TEST_F(OutputStallTest, stopsUntilDisarmed)
+{
 	OutputModuleTest test_module;
 	test_module.configureFunctions({(int)OutputFunction::Motor1});
 	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
-	mixing_output.setAllDisarmedValues(DISARMED_VALUE);
-	mixing_output.setAllFailsafeValues(FAILSAFE_VALUE);
-	mixing_output.setAllMinValues(MIN_VALUE);
-	mixing_output.setAllMaxValues(MAX_VALUE);
-	mixing_output.enableStallGuard();
-
-	test_module.sendMotors({1.f});
+	start(test_module, mixing_output);
 	test_module.sendActuatorArmed(true);
-	test_module.mixing_output_to_run = &mixing_output;
-	mixing_output.updateSubscriptions(false);
 
 	// no motor updates, but the thread runs: not a stall
 	px4_usleep(600000);
 	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
-	EXPECT_EQ(test_module.num_stalled_outputs, 0);
 
 	// short stall: the output is held
 	test_module.stall_ms = 150;
@@ -602,51 +639,162 @@ TEST_F(MixerModuleTest, stalledOutputThread)
 	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
 	EXPECT_EQ(test_module.num_stalled_outputs, 0);
 
-	// longer than the timeout: failsafe during the stall, control resumes after it
-	test_module.stall_ms = 700;
-	px4_usleep(600000);
-	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
-	EXPECT_GT(test_module.num_stalled_outputs, 0);
-	px4_usleep(400000);
-	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
-
-	// much longer: stays at failsafe even if the thread recovers...
-	test_module.stall_ms = 1700;
-	px4_usleep(2200000);
-	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
-
-	// ...until disarmed
-	test_module.sendActuatorArmed(false);
-	px4_usleep(200000);
-	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
-	test_module.sendActuatorArmed(true);
-	px4_usleep(200000);
-	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
-
-	// a stall while disarmed is harmless
-	test_module.sendActuatorArmed(false);
-	px4_usleep(200000);
-	test_module.num_stalled_outputs = 0;
-	test_module.stall_ms = 600;
-	px4_usleep(800000);
-	EXPECT_EQ(test_module.num_stalled_outputs, 0);
-
-	// but not during an actuator test
-	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 1.f, false);
-	px4_usleep(200000);
-	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	// longer than the timeout: stopped during the stall and after it
 	test_module.stall_ms = 600;
 	px4_usleep(500000);
 	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
-	px4_usleep(300000);
+	EXPECT_GT(test_module.num_stalled_outputs, 0);
+	test_module.max_output = 0.f;
+	px4_usleep(500000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+
+	// kill has priority, but reverting it does not start the motors
+	test_module.sendActuatorArmed(true, false, true);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	EXPECT_LT(test_module.max_output, MAX_VALUE);
+
+	test_module.sendActuatorArmed(false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// harmless while disarmed or killed
+	test_module.num_stalled_outputs = 0;
+	test_module.sendActuatorArmed(true, false, true);
+	px4_usleep(150000);
+	test_module.stall_ms = 500;
+	px4_usleep(700000);
+	test_module.sendActuatorArmed(false);
+	px4_usleep(150000);
+	test_module.stall_ms = 500;
+	px4_usleep(700000);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+	stop(test_module, mixing_output);
+}
+
+TEST_F(OutputStallTest, outdatedOutputs)
+{
+	// Stalled after computing an output of 100%: it must not be written once the thread continues
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	start(test_module, mixing_output);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(150000);
+	test_module.stall_in_output_ms = 600;
+	px4_usleep(500000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	test_module.max_output = 0.f;
+	px4_usleep(400000);
+	EXPECT_EQ(test_module.num_outdated_outputs, 1);
+	EXPECT_EQ(test_module.max_output, FAILSAFE_VALUE);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	stop(test_module, mixing_output);
+}
+
+TEST_F(OutputStallTest, whileDisarming)
+{
+	// Stalled after receiving the disarm or kill command, but before the output is written
+	for (bool kill : {false, true}) {
+		OutputModuleTest test_module;
+		test_module.configureFunctions({(int)OutputFunction::Motor1});
+		MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+		start(test_module, mixing_output);
+		test_module.sendActuatorArmed(true);
+		px4_usleep(150000);
+		EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+		test_module.stall_in_output_ms = 600;
+		test_module.sendActuatorArmed(kill, false, kill);
+		px4_usleep(500000);
+		EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+		px4_usleep(300000);
+		EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+		stop(test_module, mixing_output);
+	}
+}
+
+TEST_F(OutputStallTest, actuatorTest)
+{
+	// A failsafe value can run a motor or trigger a parachute: not on the ground
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	start(test_module, mixing_output, MAX_VALUE);
+
+	// already the first output of the test is covered
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, .5f, false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], CENTER_VALUE);
 	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 0.f, true);
-	px4_usleep(200000);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.outputs[0] = 1; // must be overwritten by the interrupt
+	test_module.stall_in_output_ms = 600;
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, .5f, false);
+	px4_usleep(500000);
 	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
 
-	mixing_output.unregister();
-	test_module.ScheduleClear();
-	px4_usleep(100000);
-	test_module.mixing_output_to_run = nullptr;
+	// the test is over, and a new one is possible
+	test_module.max_output = 0.f;
+	px4_usleep(400000);
+	EXPECT_EQ(test_module.max_output, DISARMED_VALUE);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, .5f, false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], CENTER_VALUE);
+
+	// the release command arrives during a stall below the timeout: must not get lost
+	test_module.stall_ms = 200;
+	px4_usleep(60000);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 0.f, true);
+	px4_usleep(400000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	stop(test_module, mixing_output);
+}
+
+TEST_F(OutputStallTest, escCalibration)
+{
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, true, false};
+	start(test_module, mixing_output);
+	test_module.sendActuatorArmed(false, false, false, false, true);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 1.f, false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// the command to go low arrives during a stall: stays stopped until the calibration is over
+	test_module.stall_ms = 600;
+	px4_usleep(60000);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 0.f, false);
+	px4_usleep(440000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+	test_module.max_output = 0.f;
+	px4_usleep(300000);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 1.f, false);
+	px4_usleep(150000);
+	EXPECT_EQ(test_module.max_output, DISARMED_VALUE);
+	stop(test_module, mixing_output);
+}
+
+TEST_F(OutputStallTest, noFunctions)
+{
+	// without any function the thread only runs every 300 ms
+	const float timeout = 0.15f;
+	param_set(param_find("OUT_STALL_T"), &timeout);
+	OutputModuleTest test_module;
+	test_module.configureFunctions({});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	start(test_module, mixing_output);
+	test_module.sendActuatorArmed(true);
+	px4_usleep(1000000);
+	EXPECT_EQ(test_module.num_stalled_outputs, 0);
+	stop(test_module, mixing_output);
 }
 
 TEST(OutputStallGuardTest, timing)
@@ -656,44 +804,54 @@ TEST(OutputStallGuardTest, timing)
 	hrt_abstime now = 1000000;
 	const hrt_abstime dt = OutputStallGuard::TICK_INTERVAL;
 	guard.tick(now);
-	guard.feed(true);
+	guard.feed();
+	guard.setActive(true);
 
 	auto run = [&](hrt_abstime duration, bool feed) {
-		bool active = false;
+		bool triggered = false;
 
 		for (hrt_abstime t = 0; t < duration; t += dt) {
 			now += dt;
 
-			if (feed) { guard.feed(true); }
+			if (feed) { guard.feed(); }
 
-			active = guard.tick(now);
+			triggered = guard.tick(now);
 		}
 
-		return active;
+		return triggered;
 	};
 
 	EXPECT_FALSE(run(10000000, true));
 	EXPECT_FALSE(run(490000, false));
+	EXPECT_FALSE(guard.latched());
+	EXPECT_TRUE(guard.frameValid());
 	EXPECT_TRUE(run(40000, false));
-	EXPECT_FALSE(guard.feed(true)); // recovered in time
-	EXPECT_FALSE(guard.tick(now += dt));
+	EXPECT_FALSE(guard.frameValid());
+	EXPECT_TRUE(run(5000000, false));
 	EXPECT_EQ(guard.triggerCount(), 1u);
 
+	// the thread recovers: it has to keep the outputs stopped until released
+	guard.feed();
+	EXPECT_TRUE(guard.frameValid());
+	EXPECT_FALSE(guard.tick(now += dt));
+	EXPECT_TRUE(guard.latched());
+	guard.setActive(false);
+	guard.release();
+	EXPECT_FALSE(guard.latched());
+	EXPECT_FALSE(run(2000000, false)); // not active
+
 	// whole CPU stopped for 3 s, then the periodic timer catches up with a burst: not a stall of the output thread
+	guard.feed();
+	guard.setActive(true);
+	guard.tick(now += dt);
 	now += 3000000;
 
 	for (int i = 0; i < 300; ++i) {
 		EXPECT_FALSE(guard.tick(now += 2));
 	}
 
-	guard.feed(true);
+	guard.feed();
 	EXPECT_FALSE(guard.tick(now += dt));
-
-	// latched after the timeout + 1 s, released by disarming
-	EXPECT_TRUE(run(1600000, false));
-	EXPECT_TRUE(guard.feed(true));
-	EXPECT_FALSE(guard.feed(false));
-	EXPECT_FALSE(guard.feed(true));
 
 	// disabled
 	guard.setTimeout(0);
@@ -701,7 +859,7 @@ TEST(OutputStallGuardTest, timing)
 
 	// too short for the 50 ms backup schedule: limited
 	guard.setTimeout(20000);
-	guard.feed(true);
+	guard.feed();
 	EXPECT_FALSE(run(100000, false));
 	EXPECT_TRUE(run(100000, false));
 }

@@ -37,7 +37,9 @@
  * Detects that the thread driving the outputs does not run anymore while they are active. PWM timers keep generating the last
  * pulse width on their own, and neither termination nor the kill switch can get through a stalled output thread.
  *
- * feed() is called from the output thread, tick() from a periodic timer interrupt.
+ * tick() is called from a periodic timer interrupt, everything else from the output thread, in this order:
+ * feed(), setActive(true) before writing outputs that can run a motor, write them if frameValid(), and only once safe
+ * outputs are written setActive(false) and release().
  */
 
 #pragma once
@@ -50,7 +52,6 @@ class OutputStallGuard
 public:
 	static constexpr hrt_abstime TICK_INTERVAL = 10000;   ///< expected interval of tick() [us]
 	static constexpr hrt_abstime MIN_TIMEOUT = 150000;    ///< the output thread runs at least every 50 ms [us]
-	static constexpr hrt_abstime LATCH_TIME = 1000000;    ///< stay stopped if stalled this much longer than the timeout [us]
 
 	/** @param timeout_us 0 disables the guard */
 	void setTimeout(uint32_t timeout_us)
@@ -58,23 +59,27 @@ public:
 		_timeout.store((timeout_us > 0 && timeout_us < MIN_TIMEOUT) ? MIN_TIMEOUT : timeout_us);
 	}
 
-	/**
-	 * The output thread is alive.
-	 * @return true if the outputs must stay at their failsafe value until disarmed
-	 */
-	bool feed(bool armed)
+	/** The output thread is alive and starts to compute new outputs */
+	void feed()
 	{
-		if (!armed) {
-			_latched.store(false);
-		}
-
-		_armed.store(armed);
 		_feed_count.fetch_add(1);
-		return _latched.load();
+		_frame_trigger_count = _trigger_count.load();
 	}
 
+	/** @return false if the interrupt took over since feed(): the outputs computed since then are outdated, do not write them */
+	bool frameValid() const { return _frame_trigger_count == _trigger_count.load(); }
+
+	/** Watch the output thread */
+	void setActive(bool active) { _active.store(active); }
+
+	/** @return true after a stall: the outputs must stay stopped until release() */
+	bool latched() const { return _latched.load(); }
+
+	/** Allow outputs again after a stall. Only call this while not active */
+	void release() { _latched.store(false); }
+
 	/**
-	 * @return true if the outputs must be set to their failsafe value now
+	 * @return true if the outputs must be stopped now
 	 */
 	bool tick(const hrt_abstime &now)
 	{
@@ -85,27 +90,22 @@ public:
 		const hrt_abstime elapsed = now - _last_tick;
 		_last_tick = now;
 
-		if (feed_count != _last_feed_count || !_armed.load() || timeout == 0) {
+		if (feed_count != _last_feed_count || !_active.load() || timeout == 0) {
 			_last_feed_count = feed_count;
 			_stalled_time = 0;
-			_active = false;
+			_triggered = false;
 			return false;
 		}
 
 		_stalled_time += (elapsed < 2 * TICK_INTERVAL) ? elapsed : 2 * TICK_INTERVAL;
 
-		if (_stalled_time > timeout) {
-			if (!_active) {
-				_active = true;
-				_trigger_count.fetch_add(1);
-			}
-
-			if (_stalled_time > timeout + LATCH_TIME) {
-				_latched.store(true);
-			}
+		if (_stalled_time > timeout && !_triggered) {
+			_triggered = true;
+			_latched.store(true);
+			_trigger_count.fetch_add(1);
 		}
 
-		return _active;
+		return _triggered;
 	}
 
 	uint32_t triggerCount() const { return _trigger_count.load(); }
@@ -114,12 +114,14 @@ private:
 	px4::atomic<uint32_t> _timeout{0};
 	px4::atomic<uint32_t> _feed_count{0};
 	px4::atomic<uint32_t> _trigger_count{0};
-	px4::atomic_bool _armed{false};
+	px4::atomic_bool _active{false};
 	px4::atomic_bool _latched{false};
+
+	uint32_t _frame_trigger_count{0}; ///< only accessed from the output thread
 
 	// only accessed from tick()
 	uint32_t _last_feed_count{0};
 	hrt_abstime _last_tick{0};
 	hrt_abstime _stalled_time{0};
-	bool _active{false};
+	bool _triggered{false};
 };

@@ -50,9 +50,14 @@ void ActuatorTest::update(int num_outputs, float thrust_curve)
 	actuator_test_s actuator_test;
 
 	while (_actuator_test_sub.update(&actuator_test)) {
-		if (actuator_test.timestamp == 0 ||
-		    hrt_elapsed_time(&actuator_test.timestamp) > 100_ms) {
+		if (actuator_test.timestamp == 0) {
 			continue;
+		}
+
+		// An outdated command must not start a motor, but it must not get lost either: without timeout the previous
+		// command would keep it running
+		if (hrt_elapsed_time(&actuator_test.timestamp) > 100_ms) {
+			actuator_test.action = actuator_test_s::ACTION_RELEASE_CONTROL;
 		}
 
 		for (int i = 0; i < num_outputs; ++i) {

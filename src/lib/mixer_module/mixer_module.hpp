@@ -97,11 +97,12 @@ public:
 	virtual void reversibleMaskChanged(uint32_t reversible_mask) {}
 
 	/**
-	 * Called repeatedly from INTERRUPT context while armed and the thread running the outputs is stalled.
+	 * Called repeatedly from INTERRUPT context while the outputs are active and the thread running them is stalled.
 	 * Requires MixingOutput::enableStallGuard(). Write the values directly to the hardware.
-	 * @param failsafe_values failsafe value of each output, only valid for outputs with a function set
+	 * updateOutputs() must not write outdated outputs after this, see MixingOutput::outputsValid().
+	 * @param values value of each output, 0 if it has no function
 	 */
-	virtual void stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs) {}
+	virtual void stalledOutputs(const uint16_t values[MAX_ACTUATORS], unsigned num_outputs) {}
 };
 
 /**
@@ -187,10 +188,20 @@ public:
 	void setAllMaxValues(uint16_t value);
 
 	/**
-	 * Set the outputs to their failsafe value from a timer interrupt if the thread calling update() stalls while armed.
+	 * Set the outputs to their failsafe value (disarmed value if not armed) from a timer interrupt if the thread calling
+	 * update() stalls while the outputs are active. They stay stopped until disarmed.
 	 * For drivers where the hardware keeps generating the last output on its own. Requires stalledOutputs().
 	 */
 	void enableStallGuard();
+
+	/** Call this before the driver stops its hardware or gets destroyed */
+	void disableStallGuard();
+
+	/**
+	 * For updateOutputs() of drivers with the stall guard: false if the interrupt took over while the outputs were computed.
+	 * Check and write the outputs within one critical section.
+	 */
+	bool outputsValid() const { return _stall_guard.frameValid(); }
 
 	/** Disarmed values: disarmedValue < minValue needs to hold */
 	uint16_t &disarmedValue(int index) { return _disarmed_value[index]; }
@@ -251,7 +262,7 @@ private:
 	void output_limit_calc(const bool armed, const int num_channels, const float outputs[MAX_ACTUATORS]);
 
 	static void stallGuardTick(void *arg);
-	void updateStallFailsafeValues();
+	void updateStallValues();
 
 	/** Reports from another thread, as the one running the outputs is stalled */
 	class StallReporter : public px4::WorkItem
@@ -326,11 +337,11 @@ private:
 	ActuatorTest _actuator_test{_function_assignment};
 
 	OutputStallGuard _stall_guard;
-	StallReporter *_stall_reporter{nullptr}; ///< set if the stall guard is enabled
+	StallReporter *_stall_reporter{nullptr};
+	bool _stall_guard_enabled{false};
 	hrt_call _stall_guard_call{};
 	uint32_t _stall_reported_count{0}; ///< only accessed from the interrupt
-	uint16_t _stall_failsafe_value[MAX_ACTUATORS] {}; ///< precomputed for the interrupt
-	bool _stall_latched{false};
+	uint16_t _stall_value[MAX_ACTUATORS] {}; ///< precomputed for the interrupt
 	uint32_t _reversible_mask{0}; ///< per-output bits. If set, the output is configured to be reversible (motors only)
 	bool _was_all_disabled{false};
 

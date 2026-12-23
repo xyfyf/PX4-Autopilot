@@ -28,9 +28,7 @@ parameters:
           the motors keep the last command, and neither flight termination nor the kill switch
           has an effect.
 
-          Control resumes if the thread recovers within 1 second after that and flight termination
-          was not triggered (which happens after 1 second without angular velocity), otherwise the
-          outputs stay at the failsafe value until disarmed.
+          The outputs stay stopped until disarmed, even if the thread recovers.
 
           Stalls of up to 1 second were recoverable in simulation, a lower value stops the motors
           in cases where the vehicle could have continued.

@@ -61,11 +61,18 @@ PWMSim::PWMSim(bool hil_mode_enabled) :
 
 PWMSim::~PWMSim()
 {
+	_mixing_output.disableStallGuard();
+
 	perf_free(_cycle_perf);
 	perf_free(_interval_perf);
 }
 
 bool PWMSim::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, unsigned num_control_groups_updated)
+{
+	return _mixing_output.outputsValid() && publishOutputs(outputs, num_outputs, num_control_groups_updated);
+}
+
+bool PWMSim::publishOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, unsigned num_control_groups_updated)
 {
 	// Only publish once we receive actuator_controls (important for lock-step to work correctly)
 	if (num_control_groups_updated > 0) {
@@ -103,16 +110,15 @@ bool PWMSim::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 	return false;
 }
 
-void PWMSim::stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs)
+void PWMSim::stalledOutputs(const uint16_t values[MAX_ACTUATORS], unsigned num_outputs)
 {
 	float outputs[MAX_ACTUATORS] {};
 
 	for (unsigned i = 0; i < num_outputs; i++) {
-		// below the minimum the motors are stopped, which is 0 for the simulators and not a negative thrust
-		outputs[i] = math::max(failsafe_values[i], PWM_SIM_PWM_MIN_MAGIC);
+		outputs[i] = PWM_SIM_DISARMED_MAGIC; // stopped, for reversible motors as well
 	}
 
-	updateOutputs(outputs, num_outputs, 1);
+	publishOutputs(outputs, num_outputs, 1);
 }
 
 void PWMSim::Run()

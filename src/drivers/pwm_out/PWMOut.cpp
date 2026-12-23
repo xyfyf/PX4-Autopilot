@@ -52,6 +52,8 @@ PWMOut::PWMOut() :
 
 PWMOut::~PWMOut()
 {
+	_mixing_output.disableStallGuard();
+
 	/* make sure servos are off */
 	up_pwm_servo_deinit(_pwm_mask);
 
@@ -134,15 +136,33 @@ bool PWMOut::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 {
 	/* output to the servos */
 	if (_pwm_initialized) {
+		uint16_t values[MAX_ACTUATORS] {};
+
 		for (size_t i = 0; i < num_outputs; i++) {
 			if (!_mixing_output.isFunctionSet(i)) {
 				// do not run any signal on disabled channels
 				outputs[i] = 0.f;
 			}
 
-			if (_pwm_mask & (1 << i)) {
-				up_pwm_servo_set(i, static_cast<uint16_t>(lroundf(outputs[i])));
+			values[i] = static_cast<uint16_t>(lroundf(outputs[i]));
+		}
+
+		// all or nothing: this thread might continue here after a stall, when stalledOutputs() already stopped the outputs
+		const irqstate_t flags = px4_enter_critical_section();
+		const bool valid = _mixing_output.outputsValid();
+
+		if (valid) {
+			for (size_t i = 0; i < num_outputs; i++) {
+				if (_pwm_mask & (1 << i)) {
+					up_pwm_servo_set(i, values[i]);
+				}
 			}
+		}
+
+		px4_leave_critical_section(flags);
+
+		if (!valid) {
+			return false;
 		}
 	}
 
@@ -156,16 +176,18 @@ bool PWMOut::updateOutputs(float outputs[MAX_ACTUATORS], unsigned num_outputs, u
 	return true;
 }
 
-void PWMOut::stalledOutputs(const uint16_t failsafe_values[MAX_ACTUATORS], unsigned num_outputs)
+void PWMOut::stalledOutputs(const uint16_t values[MAX_ACTUATORS], unsigned num_outputs)
 {
 	// Interrupt context. Only write the compare registers: keeps the pulses, which stops the motors right away
-	// independent of the ESC signal timeout. In Oneshot mode there are no pulses anymore without a trigger.
+	// independent of the ESC signal timeout.
 	if (_pwm_initialized) {
 		for (unsigned i = 0; i < num_outputs; i++) {
 			if (_pwm_mask & (1 << i)) {
-				up_pwm_servo_set(i, _mixing_output.isFunctionSet(i) ? failsafe_values[i] : 0);
+				up_pwm_servo_set(i, values[i]);
 			}
 		}
+
+		up_pwm_update(_pwm_mask); // only affects Oneshot
 	}
 }
 
