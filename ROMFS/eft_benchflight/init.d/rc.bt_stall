@@ -21,11 +21,32 @@ then
 else
 	param set OUT_STALL_T 0
 fi
+if stall_inject oneshot
+then
+	param set PWM_MAIN_FUNC5 101
+	param set PWM_MAIN_FUNC6 102
+	param set PWM_MAIN_FUNC7 103
+	param set PWM_MAIN_FUNC8 104
+	param set PWM_MAIN_MIN5 1400
+	param set PWM_MAIN_MIN6 1400
+	param set PWM_MAIN_MIN7 1400
+	param set PWM_MAIN_MIN8 1400
+	param set PWM_MAIN_TIM1 -1
+	pwm_out stop
+	sleep 1
+	pwm_out start
+else
+	param set PWM_MAIN_TIM1 400
+fi
 sleep 2
 commander arm -f
 sleep 3
 echo "BF stall go"
 stall_inject go
+if stall_inject atdisarm
+then
+	commander disarm -f
+fi
 sleep 9
 pwm_out status
 commander disarm -f
