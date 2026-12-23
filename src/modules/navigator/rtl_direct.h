@@ -132,6 +132,8 @@ private:
 		IDLE
 	} _rtl_state{RTLState::IDLE}; /*< Current state in the state machine.*/
 
+	bool _waiting_for_takeoff{false}; /*< Activated while landed, the Return starts once airborne.*/
+
 private:
 	/**
 	 * @brief Update the Return state machine.

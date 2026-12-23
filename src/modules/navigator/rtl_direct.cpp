@@ -80,6 +80,7 @@ void RtlDirect::on_activation()
 	parameters_update();
 
 	_rtl_state = getActivationState();
+	_waiting_for_takeoff = (_rtl_state == RTLState::IDLE);
 
 	// save the setpoint the previous mode left before resetting the triplet, so the climb can
 	// continue an already-established loiter (used in set_rtl_item(), CLIMBING state)
@@ -121,10 +122,12 @@ void RtlDirect::on_active()
 
 	parameters_update();
 
-	if (_rtl_state == RTLState::IDLE
+	// Only when activated on the ground: a finished landing must not climb again if the land detector toggles
+	if (_rtl_state == RTLState::IDLE && _waiting_for_takeoff
 	    && !_land_detected_sub.get().landed
 	    && _vehicle_status_sub.get().arming_state == vehicle_status_s::ARMING_STATE_ARMED) {
 		_rtl_state = getActivationState();
+		_waiting_for_takeoff = false;
 		set_rtl_item();
 	}
 

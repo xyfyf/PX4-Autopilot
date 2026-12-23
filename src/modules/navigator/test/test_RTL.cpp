@@ -1756,3 +1756,49 @@ TEST_F(RTLTest, DirectReturnStaysIdleWhenAirborneWhileDisarmed)
 	rtl_direct.run(true);
 	EXPECT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_IDLE);
 }
+
+// WHY: After a finished landing the land detector can toggle before the vehicle disarms. It must not climb again.
+// WHAT: RtlDirect stays IDLE once it completed the landing, even if landed becomes false while still armed.
+TEST_F(RTLTest, DirectReturnStaysIdleAfterFinishedLanding)
+{
+	const PositionYawSetpoint home = makePositionYawSetpointFromOffset(kBaseLat, kBaseLon, 0.f, 0.f, kAlt);
+	loiter_point_s default_approach{};
+	default_approach.lat = kNanDouble;
+	default_approach.lon = kNanDouble;
+	default_approach.height_m = NAN;
+	default_approach.loiter_radius_m = NAN;
+
+	// A rover starts directly in the LAND state, which skips the flight to the landing point
+	publishVehicleStatus(false, vehicle_status_s::VEHICLE_TYPE_ROVER,
+			     vehicle_status_s::NAVIGATION_STATE_AUTO_RTL, vehicle_status_s::ARMING_STATE_ARMED);
+	publishGlobalPosition(home.lat, home.lon, home.alt);
+	publishLandDetected(false);
+	_navigator.get_vstatus()->vehicle_type = vehicle_status_s::VEHICLE_TYPE_ROTARY_WING;
+	_navigator.get_vstatus()->arming_state = vehicle_status_s::ARMING_STATE_ARMED;
+	_navigator.get_global_position()->lat = home.lat;
+	_navigator.get_global_position()->lon = home.lon;
+	_navigator.get_global_position()->alt = home.alt;
+	_navigator.get_home_position()->lat = home.lat;
+	_navigator.get_home_position()->lon = home.lon;
+	_navigator.get_home_position()->alt = home.alt;
+	_navigator.get_land_detected()->landed = false;
+
+	RtlDirect rtl_direct{&_navigator};
+	rtl_direct.setRtlAlt(kAlt + 10.f);
+	rtl_direct.setRtlPosition(home, default_approach);
+
+	rtl_direct.run(true);
+	ASSERT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_LAND);
+
+	publishVehicleStatus(false, vehicle_status_s::VEHICLE_TYPE_ROTARY_WING,
+			     vehicle_status_s::NAVIGATION_STATE_AUTO_RTL, vehicle_status_s::ARMING_STATE_ARMED);
+	publishLandDetected(true);
+	_navigator.get_land_detected()->landed = true;
+	rtl_direct.run(true);
+	ASSERT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_IDLE);
+
+	publishLandDetected(false);
+	_navigator.get_land_detected()->landed = false;
+	rtl_direct.run(true);
+	EXPECT_EQ(_navigator.get_position_setpoint_triplet()->current.type, position_setpoint_s::SETPOINT_TYPE_IDLE);
+}
