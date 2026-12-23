@@ -35,6 +35,9 @@
 #include <array>
 
 #include <parameters/param.h>
+#include <drivers/drv_hrt.h>
+#include <hrt_work.h>
+#include <px4_platform_common/px4_work_queue/WorkQueueManager.hpp>
 #include <uORB/topics/actuator_motors.h>
 #include <uORB/topics/actuator_servos.h>
 #include <uORB/topics/actuator_armed.h>
@@ -93,6 +96,10 @@ public:
 	void Run() override
 	{
 		was_scheduled = true;
+
+		if (mixing_output_to_run) {
+			mixing_output_to_run->update();
+		}
 	}
 
 	bool updateOutputs(float outputs_[MAX_ACTUATORS], unsigned num_outputs_, unsigned num_control_groups_updated) override
@@ -180,6 +187,7 @@ public:
 	int num_updates{0};
 	bool was_scheduled{false};
 	bool mixer_changed{false};
+	MixingOutput *mixing_output_to_run{nullptr}; ///< if set, updated from Run() like in an output driver
 
 private:
 	uORB::Publication<actuator_test_s> _actuator_test_pub{ORB_ID(actuator_test)};
@@ -477,6 +485,51 @@ TEST_F(MixerModuleTest, prearm)
 	test_module.reset();
 
 	EXPECT_FALSE(test_module.was_scheduled);
+}
+
+TEST_F(MixerModuleTest, terminationWithoutMotorUpdates)
+{
+	// If the controllers stop (e.g. no gyro data), actuator_motors is not published anymore and the callback never
+	// comes. The backup schedule must still apply termination, instead of holding the last motor command.
+	// The gtest harness starts no platform threads, the delayed schedule needs the hrt worker and the work queues.
+	hrt_init();
+	hrt_work_queue_init();
+	ASSERT_EQ(px4::WorkQueueManagerStart(), 0);
+	const hrt_abstime wq_wait_start = hrt_absolute_time();
+
+	while (px4::WorkQueueFindOrCreate(px4::wq_configurations::hp_default) == nullptr) {
+		ASSERT_LT(hrt_elapsed_time(&wq_wait_start), 10_s) << "work queue manager did not start";
+		px4_usleep(100_ms);
+	}
+
+	OutputModuleTest test_module;
+	test_module.configureFunctions({(int)OutputFunction::Motor1});
+	MixingOutput mixing_output{PARAM_PREFIX, MAX_NUM_OUTPUTS, test_module, MixingOutput::SchedulingPolicy::Auto, false, false};
+	mixing_output.setAllDisarmedValues(DISARMED_VALUE);
+	mixing_output.setAllFailsafeValues(FAILSAFE_VALUE);
+	mixing_output.setAllMinValues(MIN_VALUE);
+	mixing_output.setAllMaxValues(MAX_VALUE);
+
+	test_module.sendMotors({1.f});
+	test_module.sendActuatorArmed(true);
+	test_module.mixing_output_to_run = &mixing_output;
+	mixing_output.updateSubscriptions(false);
+
+	px4_usleep(300000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	// no motor updates from here on: the last command is held while there is no termination
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+
+	test_module.sendActuatorArmed(true, true);
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+
+	mixing_output.unregister();
+	test_module.ScheduleClear();
+	px4_usleep(100000);
+	test_module.mixing_output_to_run = nullptr;
 }
 
 class TestMixingOutput : public MixingOutput
