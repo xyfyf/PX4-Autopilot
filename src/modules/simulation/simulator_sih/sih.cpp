@@ -370,20 +370,27 @@ void Sih::parameters_updated()
 void Sih::read_motors(const float dt)
 {
 	actuator_outputs_s actuators_out;
+	const bool updated = _actuator_out_sub.update(&actuators_out);
 
-	if (_actuator_out_sub.update(&actuators_out)) {
+	if (updated) {
 		_last_actuator_output_time = actuators_out.timestamp;
 
-		for (int i = 0; i < NUM_ACTUATORS_MAX; i++) { // saturate the motor signals
-			if ((_vehicle == VehicleType::FixedWing && i < 3) || (_vehicle == VehicleType::TailsitterVTOL && i > 3)) {
-				_u[i] = actuators_out.output[i];
-
-			} else {
-				float u_sp = actuators_out.output[i];
-				_u[i] = _u[i] + dt / _T_TAU * (u_sp - _u[i]); // first order transfer function with time constant tau
-			}
+		for (int i = 0; i < NUM_ACTUATORS_MAX; i++) {
+			_u_sp[i] = actuators_out.output[i];
 		}
+	}
 
+	// the motors keep following the last command if there is no new one
+	for (int i = 0; i < NUM_ACTUATORS_MAX; i++) { // saturate the motor signals
+		if ((_vehicle == VehicleType::FixedWing && i < 3) || (_vehicle == VehicleType::TailsitterVTOL && i > 3)) {
+			_u[i] = _u_sp[i];
+
+		} else {
+			_u[i] = _u[i] + math::min(dt / _T_TAU, 1.f) * (_u_sp[i] - _u[i]); // first order transfer function with time constant tau
+		}
+	}
+
+	if (updated) {
 		publish_esc_status();
 	}
 }
