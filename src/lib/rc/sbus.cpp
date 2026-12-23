@@ -416,7 +416,8 @@ sbus_parse(uint64_t now, uint8_t *frame, unsigned len, uint16_t *values,
 						}
 
 						partial_frame_count -= start_index;
-						sbus_decode_state = SBUS2_DECODE_STATE_SBUS_START;
+						/* the start marker is already in the buffer, collect the rest of the frame */
+						sbus_decode_state = SBUS2_DECODE_STATE_SBUS2_SYNC;
 
 #if defined(SBUS_DEBUG_LEVEL) && SBUS_DEBUG_LEVEL > 0
 						printf("DECODE RECOVERY: %d\n", start_index);

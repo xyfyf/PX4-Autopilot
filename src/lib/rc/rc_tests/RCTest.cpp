@@ -38,6 +38,7 @@ private:
 	bool dsmTest22msDSMX16Ch();
 	bool dsmTestOrangeDsmx();
 	bool sbus2Test();
+	bool sbusResyncTest();
 	bool st24MalformedLengthTest();
 	bool st24Test();
 	bool sumdTest();
@@ -52,6 +53,7 @@ bool RCTest::run_tests()
 	ut_run_test(dsmTest22msDSMX16Ch);
 	ut_run_test(dsmTestOrangeDsmx);
 	ut_run_test(sbus2Test);
+	ut_run_test(sbusResyncTest);
 	ut_run_test(st24MalformedLengthTest);
 	ut_run_test(st24Test);
 	ut_run_test(sumdTest);
@@ -394,6 +396,61 @@ bool RCTest::sbus2Test()
 	}
 
 	ut_test(ret == EOF);
+
+	return true;
+}
+
+bool RCTest::sbusResyncTest()
+{
+	// 16 channels at 992 (sticks centred): the payload itself contains the start symbol 0x0f
+	const uint8_t good_frame[SBUS_FRAME_SIZE] = {
+		0x0f, 0xe0, 0x03, 0x1f, 0xf8, 0xc0, 0x07, 0x3e, 0xf0, 0x81, 0x0f, 0x7c, 0xe0,
+		0x03, 0x1f, 0xf8, 0xc0, 0x07, 0x3e, 0xf0, 0x81, 0x0f, 0x7c, 0x00, 0x00
+	};
+
+	uint16_t rc_values[18];
+	uint16_t num_values = 0;
+	unsigned frame_drops = 0;
+	bool failsafe = false;
+	bool frame_drop = false;
+
+	auto feed = [&](const uint8_t *data, unsigned len) {
+		uint8_t buf[SBUS_FRAME_SIZE];
+		memcpy(buf, data, len);
+		return sbus_parse(hrt_absolute_time(), buf, len, rc_values, &num_values, &failsafe, &frame_drop, &frame_drops, 18);
+	};
+
+	// flush what the previous test left in the parser
+	const uint8_t idle[SBUS_FRAME_SIZE] {};
+	feed(idle, sizeof(idle));
+	feed(idle, sizeof(idle));
+
+	for (unsigned lost = 0; lost < SBUS_FRAME_SIZE; lost++) {
+		bool synced = false;
+
+		for (unsigned i = 0; i < 5; i++) {
+			synced = feed(good_frame, sizeof(good_frame));
+		}
+
+		ut_test(synced);
+
+		// lose a single byte, unchanged frames afterwards have to be decoded again
+		feed(good_frame, lost);
+		feed(good_frame + lost + 1, sizeof(good_frame) - lost - 1);
+
+		unsigned frames = 0;
+
+		while (frames < 10 && !feed(good_frame, sizeof(good_frame))) {
+			frames++;
+		}
+
+		ut_test(frames < 10);
+		ut_test(!failsafe);
+
+		for (unsigned channel = 0; channel < 16; channel++) {
+			ut_compare("channel", rc_values[channel], rc_values[0]);
+		}
+	}
 
 	return true;
 }
