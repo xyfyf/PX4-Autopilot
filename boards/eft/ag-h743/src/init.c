@@ -46,7 +46,10 @@
 #include <syslog.h>
 
 #include <nuttx/config.h>
+#include <assert.h>
 #include <nuttx/board.h>
+#include <nuttx/clock.h>
+#include <nuttx/wdog.h>
 #include <nuttx/sdio.h>
 #include <nuttx/mmcsd.h>
 #include <arch/board/board.h>
@@ -154,6 +157,32 @@ static void boot_succeeded(void *arg)
 	stm32_pwr_enablebkp(false);
 }
 
+/* The output stall guard, all drivers and hrt_absolute_time() depend on the HRT interrupt, while the hardware watchdog is
+ * fed by the system tick: reset if only the HRT stopped. Otherwise the timers would keep driving the ESCs at the last throttle. */
+#define HRT_CHECK_INTERVAL MSEC2TICK(100)
+#define HRT_CHECK_TIMEOUT  8 /* intervals */
+static volatile uint32_t hrt_alive_count;
+
+static void hrt_alive(void *arg)
+{
+	hrt_alive_count++;
+}
+
+static void hrt_check(wdparm_t arg)
+{
+	static uint32_t last_count;
+	static unsigned stopped;
+
+	stopped = (hrt_alive_count == last_count) ? stopped + 1 : 0;
+	last_count = hrt_alive_count;
+
+	if (stopped >= HRT_CHECK_TIMEOUT) {
+		PANIC(); /* saves a crash log and resets */
+	}
+
+	wd_start((struct wdog_s *)arg, HRT_CHECK_INTERVAL, hrt_check, arg);
+}
+
 /****************************************************************************
  * Name: board_app_initialize
  *
@@ -183,6 +212,11 @@ __EXPORT int board_app_initialize(uintptr_t arg)
 	/* Reset if the CPU locks up: a fault with a bad stack pointer never reaches the crash handler, so the timers
 	 * would keep driving the ESCs at the last throttle. The system tick feeds it (WATCHDOG_AUTOMONITOR). */
 	stm32_iwdginitialize(CONFIG_WATCHDOG_DEVPATH, STM32_LSI_FREQUENCY);
+
+	static struct hrt_call hrt_alive_call;
+	hrt_call_every(&hrt_alive_call, 50 * 1000, 50 * 1000, hrt_alive, NULL);
+	static struct wdog_s hrt_check_wdog;
+	wd_start(&hrt_check_wdog, HRT_CHECK_INTERVAL, hrt_check, (wdparm_t)&hrt_check_wdog);
 
 	/* configure the DMA allocator */
 	if (board_dma_alloc_init() < 0) {
