@@ -216,7 +216,7 @@ void MavlinkLogHandler::state_sending_data()
 	size_t bytes_sent = 0;
 	size_t max_bytes_to_send = MAX_BYTES_BURST;
 
-	if (_mavlink.get_free_tx_buf() <= MAVLINK_PACKET_SIZE) {
+	if (_mavlink.get_free_tx_buf_bulk() <= MAVLINK_PACKET_SIZE) {
 		return;
 	}
 
@@ -249,7 +249,7 @@ void MavlinkLogHandler::state_sending_data()
 		max_bytes_to_send = MAVLINK_PACKET_SIZE;
 	}
 
-	while (_mavlink.get_free_tx_buf() > MAVLINK_PACKET_SIZE && bytes_sent < max_bytes_to_send) {
+	while (_mavlink.get_free_tx_buf_bulk() > MAVLINK_PACKET_SIZE && bytes_sent < max_bytes_to_send) {
 
 		if (!_current_entry.fp) {
 			_state = LogHandlerState::Idle;

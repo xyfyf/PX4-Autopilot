@@ -289,6 +289,12 @@ public:
 	 */
 	unsigned		get_free_tx_buf();
 
+	/**
+	 * Get the free space for bulk data (log download, FTP burst). A part of the buffer is left to the heartbeat, the
+	 * streams and the replies: they are dropped if there is no space for them.
+	 */
+	unsigned		get_free_tx_buf_bulk();
+
 	static int		start_helper(int argc, char *argv[]);
 
 	/**
@@ -712,6 +718,7 @@ private:
 	// the hot path does not take _tstatus_mutex on every message.
 	px4::atomic<unsigned>	_tx_message_count{0};
 	px4::atomic<unsigned>	_tx_buffer_overruns{0};
+	unsigned		_tx_buf_free_max{0};	///< largest free space seen, the size of the UART buffer (receiver thread only)
 	hrt_abstime		_bytes_timestamp{0};
 
 #if defined(MAVLINK_UDP)

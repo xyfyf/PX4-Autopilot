@@ -911,6 +911,27 @@ Mavlink::get_free_tx_buf()
 	return buf_free;
 }
 
+unsigned
+Mavlink::get_free_tx_buf_bulk()
+{
+	const unsigned free_buf = get_free_tx_buf();
+
+	if (get_protocol() != Protocol::SERIAL) {
+		return free_buf;
+	}
+
+	_tx_buf_free_max = math::max(_tx_buf_free_max, free_buf);
+
+	if (_tx_buf_free_max < 4 * MAVLINK_MAX_PACKET_LEN) {
+		// too small to be shared
+		return free_buf;
+	}
+
+	const unsigned reserved = math::min(_tx_buf_free_max / 4, 2u * MAVLINK_MAX_PACKET_LEN);
+
+	return (free_buf > reserved) ? free_buf - reserved : 0;
+}
+
 void Mavlink::send_start(int length)
 {
 	pthread_mutex_lock(&mavlink_channel_send_mutexes[_instance_id]);

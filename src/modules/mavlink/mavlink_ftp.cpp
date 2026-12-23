@@ -1208,7 +1208,7 @@ void MavlinkFTP::send()
 	}
 
 	// Skip send if not enough room
-	unsigned max_bytes_to_send = _mavlink.get_free_tx_buf();
+	unsigned max_bytes_to_send = _mavlink.get_free_tx_buf_bulk();
 	PX4_DEBUG("MavlinkFTP::send max_bytes_to_send(%u) get_free_tx_buf(%u)", max_bytes_to_send, _mavlink.get_free_tx_buf());
 
 	if (max_bytes_to_send < get_size()) {
