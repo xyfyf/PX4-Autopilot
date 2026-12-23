@@ -161,6 +161,7 @@ public:
 		(ParamFloat<px4::params::RC_RETURN_TH>) _param_rc_return_th,
 
 		(ParamInt<px4::params::RC_MAP_PAY_SW>) _param_rc_map_pay_sw,
+		(ParamInt<px4::params::RC_MAP_TERM_SW>) _param_rc_map_term_sw,
 		(ParamFloat<px4::params::RC_PAYLOAD_TH>) _param_rc_payload_th,
 		(ParamFloat<px4::params::RC_PAYLOAD_MIDTH>) _param_rc_payload_midth
 	)
@@ -219,6 +220,37 @@ TEST_F(RCUpdateTest, ReturnSwitchUnassigned)
 	// THEN: we receive an unmapped return switch state
 	uORB::SubscriptionData<manual_control_switches_s> manual_control_switches_sub{ORB_ID(manual_control_switches)};
 	EXPECT_EQ(manual_control_switches_sub.get().return_switch, 0); // manual_control_switches_s::SWITCH_POS_NONE
+}
+
+TEST_F(RCUpdateTest, TerminationSwitchSingleBadFrame)
+{
+	_param_rc_map_term_sw.set(1);
+	_param_rc_map_term_sw.commit();
+	_rc_update.updateParams();
+
+	uORB::Subscription manual_control_switches_sub{ORB_ID(manual_control_switches)};
+	manual_control_switches_s switches{};
+
+	// GIVEN: the switch is off and that is published
+	_rc_update.setChannel(0, -1.f);
+	_rc_update.UpdateManualSwitches(1000);
+	_rc_update.UpdateManualSwitches(2000);
+	manual_control_switches_sub.update(&switches);
+	EXPECT_EQ(switches.termination_switch, manual_control_switches_s::SWITCH_POS_OFF);
+
+	// WHEN: a single frame has it on, even when the regular 1 Hz publication is due
+	px4_usleep(1100000);
+	_rc_update.setChannel(0, 1.f);
+	_rc_update.UpdateManualSwitches(3000);
+
+	// THEN: it is not published
+	manual_control_switches_sub.update(&switches);
+	EXPECT_EQ(switches.termination_switch, manual_control_switches_s::SWITCH_POS_OFF);
+
+	// WHEN: the next frame confirms it, THEN: it is published at once
+	_rc_update.UpdateManualSwitches(4000);
+	EXPECT_TRUE(manual_control_switches_sub.update(&switches));
+	EXPECT_EQ(switches.termination_switch, manual_control_switches_s::SWITCH_POS_ON);
 }
 
 TEST_F(RCUpdateTest, ReturnSwitchPositiveThresholds)

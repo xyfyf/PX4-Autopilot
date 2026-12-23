@@ -54,6 +54,7 @@ static bool operator ==(const manual_control_switches_s &a, const manual_control
 		a.loiter_switch == b.loiter_switch &&
 		a.offboard_switch == b.offboard_switch &&
 		a.kill_switch == b.kill_switch &&
+		a.termination_switch == b.termination_switch &&
 		a.arm_switch == b.arm_switch &&
 		a.transition_switch == b.transition_switch &&
 		a.gear_switch == b.gear_switch &&
@@ -512,6 +513,10 @@ void RCUpdate::Run()
 			if (_manual_switches_last_publish.timestamp_sample != 0) {
 				_manual_switches_last_publish = {};
 			}
+
+			// Publish the sticks with the first valid frame after that, before the switches. Otherwise unchanged sticks
+			// wait for the 300 ms interval and an arming request is checked against the throttle from before the loss.
+			_last_manual_control_input_publish = 0;
 		}
 
 		memcpy(_rc_values_previous, input_rc.values, sizeof(input_rc.values[0]) * channel_count_limited);
