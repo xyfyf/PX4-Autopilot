@@ -215,9 +215,26 @@ int MavlinkShell::shell_start_thread(int argc, char *argv[])
 	return 0;
 }
 
+static bool fits(int pipe_fd, size_t len)
+{
+#ifdef __PX4_NUTTX
+	int space = 0;
+	return (ioctl(pipe_fd, FIONSPACE, (unsigned long)&space) == OK) && (space >= (int)len);
+#else
+	return true;
+#endif /* __PX4_NUTTX */
+}
+
 size_t MavlinkShell::write(uint8_t *buffer, size_t len)
 {
-	if (::write(_shell_fds[1], buffer, len) < 0) {
+	// This runs in the receiver thread, which handles no other message while it is blocked here. A command that keeps
+	// printing (e.g. top) keeps the output pipe full, and one that does not read its input lets the input pipe fill up.
+	// Drop input that does not fit as a whole, a part of a command must not be executed.
+	if (!fits(_to_shell_fd, len)) {
+		return 0;
+	}
+
+	if (fits(_shell_fds[1], len) && ::write(_shell_fds[1], buffer, len) < 0) {
 		PX4_WARN("echo failed");
 	}
 
