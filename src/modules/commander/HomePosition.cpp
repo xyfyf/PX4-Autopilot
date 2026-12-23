@@ -102,6 +102,12 @@ bool HomePosition::setHomePosition(bool force)
 		return false;
 	}
 
+	if (force && _failsafe_flags.local_position_invalid && _failsafe_flags.global_position_invalid
+	    && !_gps_position_for_home_valid) {
+		// Requested to use the current position but there is none: keep the existing home position
+		return false;
+	}
+
 	bool updated = false;
 	home_position_s home{};
 	home.x = NAN;
@@ -441,6 +447,10 @@ void HomePosition::update(bool set_automatically, bool check_if_changed)
 		}
 
 		_last_gps_timestamp = vehicle_gnss.timestamp;
+
+	} else if (hrt_absolute_time() > _last_gps_timestamp + 1_s) {
+		// The receiver stopped publishing, the last position must not become the home position
+		_gps_position_for_home_valid = false;
 	}
 
 	const vehicle_local_position_s &lpos = _local_position_sub.get();

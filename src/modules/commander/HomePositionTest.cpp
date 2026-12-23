@@ -381,3 +381,29 @@ TEST_F(HomePositionTest, KeepsGnssHomeWhileGlobalPositionIsInvalid)
 	_home->update(true, true);
 	EXPECT_EQ(readHome().update_count, moved.update_count);
 }
+
+// WHY: A receiver that stops publishing leaves its last position behind, with its last validity.
+// WHAT: Setting home to the current position is refused without a current position and keeps the existing home.
+TEST_F(HomePositionTest, RefusesCurrentPositionAfterGnssStopped)
+{
+	publishGnss(kRefAlt);
+	ASSERT_TRUE(_home->setHomePosition(true));
+	const home_position_s before = readHome();
+
+	_flags.local_position_invalid = true;
+	_flags.global_position_invalid = true;
+	_flags.attitude_invalid = false;
+	vehicle_land_detected_s land{};
+	land.timestamp = hrt_absolute_time();
+	land.landed = true;
+	_land_pub.publish(land);
+	_home->update(true, false);
+	ASSERT_TRUE(_home->setHomePosition(true)); // GNSS is still recent
+
+	px4_usleep(1100000);
+	_home->update(true, false);
+	const uint32_t count = readHome().update_count;
+	EXPECT_FALSE(_home->setHomePosition(true));
+	EXPECT_EQ(readHome().update_count, count);
+	EXPECT_NEAR(readHome().alt, before.alt, kTolerance);
+}
