@@ -75,6 +75,12 @@ __EXPORT int	sbus_config(int sbus_fd, bool singlewire);
 __EXPORT bool	sbus_input(int sbus_fd, uint16_t *values, uint16_t *num_values, bool *sbus_failsafe,
 			   bool *sbus_frame_drop,
 			   uint16_t max_channels);
+/**
+ * Drop a partially received frame. Call this when the line has been quiet: the next byte then starts a
+ * frame. The payload can contain the start symbol, so the bytes alone do not tell where a frame begins.
+ */
+__EXPORT void	sbus_reset(void);
+
 __EXPORT bool	sbus_parse(uint64_t now, uint8_t *frame, unsigned len, uint16_t *values,
 			   uint16_t *num_values, bool *sbus_failsafe, bool *sbus_frame_drop, unsigned *frame_drops, uint16_t max_channels);
 __EXPORT void	sbus1_output(int sbus_fd, uint16_t *values, uint16_t num_values);

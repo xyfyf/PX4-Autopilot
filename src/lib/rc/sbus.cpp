@@ -318,6 +318,13 @@ sbus_input(int sbus_fd, uint16_t *values, uint16_t *num_values, bool *sbus_fails
 			  sbus_frame_drop, &sbus_frame_drops, max_channels);
 }
 
+void
+sbus_reset()
+{
+	partial_frame_count = 0;
+	sbus_decode_state = SBUS2_DECODE_STATE_DESYNC;
+}
+
 bool
 sbus_parse(uint64_t now, uint8_t *frame, unsigned len, uint16_t *values,
 	   uint16_t *num_values, bool *sbus_failsafe, bool *sbus_frame_drop, unsigned *frame_drops, uint16_t max_channels)
@@ -416,8 +423,7 @@ sbus_parse(uint64_t now, uint8_t *frame, unsigned len, uint16_t *values,
 						}
 
 						partial_frame_count -= start_index;
-						/* the start marker is already in the buffer, collect the rest of the frame */
-						sbus_decode_state = SBUS2_DECODE_STATE_SBUS2_SYNC;
+						sbus_decode_state = SBUS2_DECODE_STATE_SBUS_START;
 
 #if defined(SBUS_DEBUG_LEVEL) && SBUS_DEBUG_LEVEL > 0
 						printf("DECODE RECOVERY: %d\n", start_index);

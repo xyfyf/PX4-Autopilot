@@ -407,10 +407,11 @@ bool RCTest::sbus2Test()
 
 bool RCTest::sbusResyncTest()
 {
-	// 16 channels at 992 (sticks centred): the payload itself contains the start symbol 0x0f
-	const uint8_t good_frame[SBUS_FRAME_SIZE] = {
-		0x0f, 0xe0, 0x03, 0x1f, 0xf8, 0xc0, 0x07, 0x3e, 0xf0, 0x81, 0x0f, 0x7c, 0xe0,
-		0x03, 0x1f, 0xf8, 0xc0, 0x07, 0x3e, 0xf0, 0x81, 0x0f, 0x7c, 0x00, 0x00
+	// Both payloads contain the start symbol 0x0f, so a misaligned parser cannot tell where the frame begins.
+	// The second one also has valid flags and a valid end byte behind it: it would decode to wrong channels.
+	const uint16_t channels[2][16] = {
+		{992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992, 992},
+		{992, 992, 992, 992, 992, 992, 992, 992, 1024, 480, 992, 992, 992, 992, 992, 1811},
 	};
 
 	uint16_t rc_values[18];
@@ -419,41 +420,34 @@ bool RCTest::sbusResyncTest()
 	bool failsafe = false;
 	bool frame_drop = false;
 
-	auto feed = [&](const uint8_t *data, unsigned len) {
-		uint8_t buf[SBUS_FRAME_SIZE];
-		memcpy(buf, data, len);
-		return sbus_parse(hrt_absolute_time(), buf, len, rc_values, &num_values, &failsafe, &frame_drop, &frame_drops, 18);
+	auto feed = [&](uint8_t *data, unsigned len) {
+		return sbus_parse(hrt_absolute_time(), data, len, rc_values, &num_values, &failsafe, &frame_drop, &frame_drops, 18);
 	};
 
-	// flush what the previous test left in the parser
-	const uint8_t idle[SBUS_FRAME_SIZE] {};
-	feed(idle, sizeof(idle));
-	feed(idle, sizeof(idle));
+	for (const auto &values : channels) {
+		uint8_t frame[SBUS_FRAME_SIZE] {0x0f};
 
-	for (unsigned lost = 0; lost < SBUS_FRAME_SIZE; lost++) {
-		bool synced = false;
-
-		for (unsigned i = 0; i < 5; i++) {
-			synced = feed(good_frame, sizeof(good_frame));
+		for (unsigned bit = 0; bit < 16 * 11; bit++) {
+			if (values[bit / 11] & (1 << (bit % 11))) {
+				frame[1 + bit / 8] |= 1 << (bit % 8);
+			}
 		}
 
-		ut_test(synced);
+		sbus_reset();
+		ut_test(feed(frame, sizeof(frame)));
+		uint16_t expected[18];
+		memcpy(expected, rc_values, sizeof(expected));
 
-		// lose a single byte, unchanged frames afterwards have to be decoded again
-		feed(good_frame, lost);
-		feed(good_frame + lost + 1, sizeof(good_frame) - lost - 1);
+		for (unsigned lost = 0; lost < SBUS_FRAME_SIZE; lost++) {
+			// lose a single byte of one frame
+			sbus_reset();
+			feed(frame, lost);
+			ut_test(!feed(frame + lost + 1, sizeof(frame) - lost - 1));
 
-		unsigned frames = 0;
-
-		while (frames < 10 && !feed(good_frame, sizeof(good_frame))) {
-			frames++;
-		}
-
-		ut_test(frames < 10);
-		ut_test(!failsafe);
-
-		for (unsigned channel = 0; channel < 16; channel++) {
-			ut_compare("channel", rc_values[channel], rc_values[0]);
+			// the frame after the gap has to be decoded, with the right values
+			sbus_reset();
+			ut_test(feed(frame, sizeof(frame)));
+			ut_test(memcmp(expected, rc_values, sizeof(expected)) == 0);
 		}
 	}
 
