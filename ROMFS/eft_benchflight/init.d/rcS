@@ -251,13 +251,21 @@ else
 		netman update -i eth0
 	fi
 
-	if [ -f /fs/microsd/bt_pwm ]
+	if stall_inject present
 	then
-		echo "BF pwm stage"
+		# image built with tools/ag-h743/output_stall: real sensors and PWM outputs, motors disconnected
+		echo "BF stall stage"
 		param set SYS_HITL 0
-		param set SYS_AUTOSTART 0
+		param set SYS_AUTOSTART 4001
 	else
-		param set SYS_AUTOSTART 1100
+		if [ -f /fs/microsd/bt_pwm ]
+		then
+			echo "BF pwm stage"
+			param set SYS_HITL 0
+			param set SYS_AUTOSTART 0
+		else
+			param set SYS_AUTOSTART 1100
+		fi
 	fi
 
 
@@ -803,10 +811,15 @@ unset VEHICLE_TYPE
 #
 # Boot is complete, inform MAVLink app(s) that the system is now fully up and running.
 #
-if [ -f /fs/microsd/bt_pwm ]
+if stall_inject present
 then
-	sh /etc/init.d/rc.bt_pwm &
+	sh /etc/init.d/rc.bt_stall &
 else
-	sh /etc/init.d/rc.bt_flight &
+	if [ -f /fs/microsd/bt_pwm ]
+	then
+		sh /etc/init.d/rc.bt_pwm &
+	else
+		sh /etc/init.d/rc.bt_flight &
+	fi
 fi
 mavlink boot_complete

@@ -40,6 +40,7 @@ px4_add_romfs_files(
 	rcS
 	rc.bt_flight
 	rc.bt_pwm
+	rc.bt_stall
 	rc.sensors
 	rc.vehicle_setup
 
