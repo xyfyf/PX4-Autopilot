@@ -100,9 +100,8 @@ __EXPORT void board_on_reset(int status)
 	px4_arch_configgpio(GPIO_PWM_OE_N);
 
 	for (int i = 0; i < DIRECT_PWM_OUTPUT_CHANNELS; ++i) {
-		/* Pull down until PWM drives the pin, so a floating signal never looks like a throttle command to the ESC. */
-		px4_arch_configgpio((io_timer_channel_get_as_pwm_input(i) & (GPIO_PORT_MASK | GPIO_PIN_MASK)) |
-				    (GPIO_INPUT | GPIO_PULLDOWN));
+		/* Drive low until PWM takes the pin over: the ESC sees no throttle, and a neighbouring channel cannot couple into an unassigned one. */
+		px4_arch_configgpio(io_timer_channel_get_gpio_output(i));
 	}
 
 	/*
@@ -214,7 +213,7 @@ __EXPORT int board_app_initialize(uintptr_t arg)
 	px4_platform_configure();
 
 	/* Enable the level shifter. Until now its outputs were high impedance, so the ESC lines floated;
-	 * the pull-downs from board_on_reset() act on the MCU side only. */
+	 * the low level from board_on_reset() was on the MCU side only. */
 	px4_arch_gpiowrite(GPIO_PWM_OE_N, 0);
 
 	return OK;
