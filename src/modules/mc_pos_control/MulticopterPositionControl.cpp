@@ -514,12 +514,6 @@ void MulticopterPositionControl::Run()
 				_control.setHoverThrust(_param_mpc_thr_hover.get());
 			}
 
-			// Fade in the vertical acceleration feed-forward with the takeoff ramp, so it doesn't amend the
-			// start of the thrust ramp and isn't applied as a step when the ramp ends
-			if (PX4_ISFINITE(_setpoint.velocity[2])) {
-				_setpoint.acceleration[2] *= _takeoff.getRampProgress();
-			}
-
 			if (not_taken_off || flying_but_ground_contact) {
 				// we are not flying yet and need to avoid any corrections
 				_setpoint = PositionControl::empty_trajectory_setpoint;
@@ -577,7 +571,16 @@ void MulticopterPositionControl::Run()
 
 			_control.setVelocityLimits(max_speed_xy, limit_speed_up, limit_speed_down);
 
-			_control.setInputSetpoint(_setpoint);
+			// Fade in the vertical acceleration feed-forward with the takeoff ramp, so it doesn't amend the
+			// start of the thrust ramp and isn't applied as a step when the ramp ends.
+			// Scale a copy: _setpoint is kept until the next trajectory update and would be scaled repeatedly.
+			trajectory_setpoint_s input_setpoint = _setpoint;
+
+			if (PX4_ISFINITE(input_setpoint.velocity[2])) {
+				input_setpoint.acceleration[2] *= _takeoff.getRampProgress();
+			}
+
+			_control.setInputSetpoint(input_setpoint);
 
 			// update states
 			if (!PX4_ISFINITE(_setpoint.position[2])
