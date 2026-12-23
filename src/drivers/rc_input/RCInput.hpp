@@ -132,14 +132,14 @@ private:
 
 	input_rc_s _input_rc{};
 	hrt_abstime _rc_scan_begin{0};
-	hrt_abstime _rcs_last_read{0}; ///< a read without a byte this long after the last one means the line was quiet
+	hrt_abstime _rcs_last_byte{0}; ///< last read that returned data, an empty read some time later means the line is quiet
 
 	bool _initialized{false};
 	bool _rc_scan_locked{false};
 
-	// Has to be at most half the shortest gap between two S.BUS frames (4 ms), see _rcs_last_read
+	// Has to be at most half the shortest gap between two S.BUS frames (4 ms), see _rcs_last_byte
 	static constexpr unsigned	_current_update_interval{2000}; // 500 Hz
-	static constexpr hrt_abstime	SBUS_QUIET_TIME{1500}; ///< longer than one byte (120 us), shorter than the update interval
+	static constexpr hrt_abstime	SBUS_QUIET_TIME{1000}; ///< longer than one byte (120 us), short enough for late reads
 
 	uORB::SubscriptionInterval _parameter_update_sub{ORB_ID(parameter_update), 1_s};
 

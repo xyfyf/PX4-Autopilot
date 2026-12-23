@@ -481,9 +481,11 @@ void RCInput::Run()
 		// read all available data from the serial RC input UART
 
 		// read all available data from the serial RC input UART
-		const hrt_abstime since_last_read = hrt_elapsed_time(&_rcs_last_read);
 		int newBytes = ::read(_rcs_fd, &_rcs_buf[0], RC_MAX_BUFFER_SIZE);
-		_rcs_last_read = hrt_absolute_time();
+
+		if (newBytes > 0) {
+			_rcs_last_byte = hrt_absolute_time();
+		}
 
 		if (newBytes > 0) {
 			_bytes_rx += newBytes;
@@ -529,7 +531,7 @@ void RCInput::Run()
 						}
 					}
 
-				} else if (since_last_read >= SBUS_QUIET_TIME) {
+				} else if (hrt_elapsed_time(&_rcs_last_byte) >= SBUS_QUIET_TIME) {
 					// gap between frames: never let a frame continue across it
 					sbus_reset();
 				}
