@@ -83,22 +83,22 @@ __EXPORT void led_init(void)
 	}
 }
 
+/* The commanded state. The pins cannot be read back: they are open drain and only pulled up through the
+ * LEDs from the 5 V rail, so an LED that is off reads as on without 5 V and is close to the threshold with it. */
+static bool g_ledstate[sizeof(g_ledmap) / sizeof(g_ledmap[0])];
+
 static void phy_set_led(int led, bool state)
 {
 	/* LEDs are active-low on this board */
 	if ((unsigned)led < sizeof(g_ledmap) / sizeof(g_ledmap[0]) && g_ledmap[led] != 0) {
+		g_ledstate[led] = state;
 		stm32_gpiowrite(g_ledmap[led], !state);
 	}
 }
 
 static bool phy_get_led(int led)
 {
-	/* If Low it is on */
-	if ((unsigned)led < sizeof(g_ledmap) / sizeof(g_ledmap[0]) && g_ledmap[led] != 0) {
-		return !stm32_gpioread(g_ledmap[led]);
-	}
-
-	return false;
+	return (unsigned)led < sizeof(g_ledmap) / sizeof(g_ledmap[0]) && g_ledstate[led];
 }
 
 __EXPORT void led_on(int led)
