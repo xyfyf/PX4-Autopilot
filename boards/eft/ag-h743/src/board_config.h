@@ -62,7 +62,8 @@
 
 #  define BOARD_HAS_CONTROL_STATUS_LEDS      1
 #  define BOARD_OVERLOAD_LED     LED_RED
-#  define BOARD_ARMED_STATE_LED  LED_BLUE
+#  define BOARD_ARMED_LED        LED_BLUE   /* solid while armed */
+#  define BOARD_ARMED_STATE_LED  LED_GREEN  /* blinks: 1 Hz ready to arm, 10 Hz not ready, 2 Hz failsafe while armed */
 
 /* PWM
  *

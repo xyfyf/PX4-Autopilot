@@ -86,7 +86,7 @@ __EXPORT void led_init(void)
 static void phy_set_led(int led, bool state)
 {
 	/* LEDs are active-low on this board */
-	if (g_ledmap[led] != 0) {
+	if ((unsigned)led < sizeof(g_ledmap) / sizeof(g_ledmap[0]) && g_ledmap[led] != 0) {
 		stm32_gpiowrite(g_ledmap[led], !state);
 	}
 }
@@ -94,7 +94,7 @@ static void phy_set_led(int led, bool state)
 static bool phy_get_led(int led)
 {
 	/* If Low it is on */
-	if (g_ledmap[led] != 0) {
+	if ((unsigned)led < sizeof(g_ledmap) / sizeof(g_ledmap[0]) && g_ledmap[led] != 0) {
 		return !stm32_gpioread(g_ledmap[led]);
 	}
 
