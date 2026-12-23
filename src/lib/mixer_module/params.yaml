@@ -23,8 +23,8 @@ parameters:
       description:
         short: Output stall timeout
         long: |-
-          If the thread driving the PWM outputs does not run for this time while armed, a timer
-          interrupt sets the outputs to their failsafe value (by default motors stop). Without it
+          If the thread driving the PWM outputs does not run for this time while armed or during an
+          actuator test, a timer interrupt sets the outputs to their failsafe value (by default motors stop). Without it
           the motors keep the last command, and neither flight termination nor the kill switch
           has an effect.
 

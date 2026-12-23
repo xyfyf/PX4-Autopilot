@@ -34,7 +34,7 @@
 /**
  * @file OutputStallGuard.hpp
  *
- * Detects that the thread driving the outputs does not run anymore while armed. PWM timers keep generating the last
+ * Detects that the thread driving the outputs does not run anymore while they are active. PWM timers keep generating the last
  * pulse width on their own, and neither termination nor the kill switch can get through a stalled output thread.
  *
  * feed() is called from the output thread, tick() from a periodic timer interrupt.

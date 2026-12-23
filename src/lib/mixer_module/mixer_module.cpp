@@ -494,7 +494,8 @@ bool MixingOutput::update()
 		_throttle_armed = (_armed.armed && !_armed.lockdown) || _armed.in_esc_calibration_mode;
 	}
 
-	_stall_latched = _stall_guard.feed(_throttle_armed) && _stall_reporter != nullptr;
+	// motors can also run while disarmed, for an actuator test
+	_stall_latched = _stall_guard.feed(_throttle_armed || _actuator_test.inTestMode()) && _stall_reporter != nullptr;
 
 	// only used for sitl with lockstep
 	bool has_updates = _subscription_callback && _subscription_callback->updated();

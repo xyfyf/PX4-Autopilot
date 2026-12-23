@@ -631,6 +631,18 @@ TEST_F(MixerModuleTest, stalledOutputThread)
 	px4_usleep(800000);
 	EXPECT_EQ(test_module.num_stalled_outputs, 0);
 
+	// but not during an actuator test
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 1.f, false);
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], MAX_VALUE);
+	test_module.stall_ms = 600;
+	px4_usleep(500000);
+	EXPECT_EQ(test_module.outputs[0], FAILSAFE_VALUE);
+	px4_usleep(300000);
+	test_module.sendActuatorMotorTest((int)OutputFunction::Motor1, 0.f, true);
+	px4_usleep(200000);
+	EXPECT_EQ(test_module.outputs[0], DISARMED_VALUE);
+
 	mixing_output.unregister();
 	test_module.ScheduleClear();
 	px4_usleep(100000);
