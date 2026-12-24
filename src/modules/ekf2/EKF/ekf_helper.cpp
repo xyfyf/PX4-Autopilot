@@ -411,6 +411,9 @@ void Ekf::resetGyroBias()
 	_state.gyro_bias.zero();
 
 	resetGyroBiasCov();
+
+	// The rates collected so far belong to the previous gyro or calibration
+	_zero_gyro_update.reset();
 }
 
 void Ekf::resetAccelBias()
