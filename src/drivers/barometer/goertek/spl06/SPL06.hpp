@@ -109,6 +109,7 @@ private:
 	static constexpr uint8_t	_curr_tmp_cfg{1 << 7 | 4 << 4 | 0};
 
 	bool			_collect_phase{false};
+	bool			_first_result_ready{false}; ///< pressure and temperature have both been measured since init
 	float kp;
 	float kt;
 

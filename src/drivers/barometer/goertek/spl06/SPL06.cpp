@@ -191,6 +191,19 @@ SPL06::Start()
 void
 SPL06::RunImpl()
 {
+	if (!_first_result_ready) {
+		// The data registers hold no measurement until the first conversions are done. Publishing them
+		// gives a wrong pressure, which EKF2 takes as its initial height reference.
+		static constexpr uint8_t ready_mask = SPL06_MEAS_CFG_TMP_RDY | SPL06_MEAS_CFG_PRS_RDY;
+
+		if ((_interface->get_reg(SPL06_ADDR_MEAS_CFG) & ready_mask) != ready_mask) {
+			ScheduleDelayed(_measure_interval);
+			return;
+		}
+
+		_first_result_ready = true;
+	}
+
 	collect();
 
 	ScheduleDelayed(_measure_interval);

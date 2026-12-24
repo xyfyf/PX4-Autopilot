@@ -53,6 +53,10 @@
 #define SPL06_VALUE_RESET 9
 #define SPL06_VALUE_ID    0x10
 
+// MEAS_CFG status bits: a new result is available. Cleared by reading the result.
+#define SPL06_MEAS_CFG_TMP_RDY (1 << 5)
+#define SPL06_MEAS_CFG_PRS_RDY (1 << 4)
+
 namespace spl06
 {
 
