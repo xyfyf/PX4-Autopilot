@@ -19,6 +19,7 @@ bytes made it before the stall, not a hung script.
 
 import argparse
 import os
+import re
 import sys
 import time
 
@@ -84,6 +85,11 @@ def main():
             sys.exit(report.finish())
         report.ok('logger_on', 'logging started')
 
+        # The names don't sort by age: dated directories sort before sess* ones,
+        # so ask the logger which file it writes
+        out, timed_out = shell.run('logger status', timeout=SHELL_TIMEOUT)
+        log_file = re.search(r'Log file:\s*(\S+\.ulg)', out or '')
+
         report.info('Logging for {}s'.format(args.log_duration))
         log_deadline = time.monotonic() + args.log_duration
         while time.monotonic() < log_deadline:
@@ -105,6 +111,10 @@ def main():
         ftp = mavftp.MAVFTP(mav, target_system=mav.target_system,
                             target_component=mav.target_component)
 
+        if log_file:
+            log_dir, name = log_file.group(1).rsplit('/', 1)
+            newest_dir = os.path.basename(log_dir)
+
         entries = ftp_list(ftp, LOG_ROOT)
         dirs = sorted([e.name for e in entries if e.is_dir])
         if not dirs:
@@ -112,12 +122,17 @@ def main():
                         'no log directories under {} (found: {})'.format(
                             LOG_ROOT, [e.name for e in entries]))
             sys.exit(report.finish())
-        newest_dir = dirs[-1]
+        if log_file and newest_dir not in dirs:
+            report.fail('ftp_list_root', 'the logger wrote to {}, which is not listed'.format(log_file.group(1)))
+            sys.exit(report.finish())
+        if not log_file:
+            newest_dir = dirs[-1]
         report.ok('ftp_list_root', 'newest log dir: {}'.format(newest_dir))
 
         log_dir = '{}/{}'.format(LOG_ROOT, newest_dir)
         entries = ftp_list(ftp, log_dir)
-        ulgs = sorted([e for e in entries if not e.is_dir and e.name.endswith('.ulg')],
+        ulgs = sorted([e for e in entries if not e.is_dir and e.name.endswith('.ulg')
+                       and (not log_file or e.name == name)],
                       key=lambda e: e.name)
         if not ulgs:
             report.fail('ftp_list_dir',
