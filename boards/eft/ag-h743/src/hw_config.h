@@ -36,10 +36,16 @@
 /*
  * PX4 bootloader settings for the EFT ag-h743 (WK_FMU-2.0).
  *
- * The board has no USB (PA11/PA12 carry Motor_CAN), so the bootloader only
- * listens on UART7, the REC pair on FMU1 pins 13/15 that the application uses
- * as its console. Enter it with `reboot -b` from the console, then run
- * Tools/px4_uploader.py on the same USB-TTL adapter at the bootloader baud.
+ * The board has no USB (PA11/PA12 carry Motor_CAN), so the bootloader listens
+ * on two serial ports and stays on the one that sends the first valid command:
+ * USART1, the GPS connector, which the breakout board brings out, and UART7,
+ * the REC pair on FMU1 pins 13/15 that the application uses as its console.
+ * Enter it with `reboot -b` from a console, then run Tools/px4_uploader.py on
+ * the same USB-TTL adapter at the bootloader baud.
+ *
+ * A GNSS receiver left on USART1 can't be mistaken for an uploader: it sends at
+ * 460800 baud or less, so at 921600 every bit is seen at least twice, and the
+ * sync command (0x21) has single bits.
  * With no valid application it stays in the bootloader.
  *
  * See the template in boards/auterion/fmu-v6s/src/hw_config.h for what each
@@ -53,7 +59,8 @@
 #define BOOTLOADER_DELAY               5000
 #define INTERFACE_USB                  0
 #define INTERFACE_USART                1
-#define INTERFACE_USART_CONFIG         "/dev/ttyS0,921600"    /* UART7, the only UART in the bootloader build */
+#define INTERFACE_USART_CONFIG         "/dev/ttyS0,921600"    /* USART1, GPS connector */
+#define INTERFACE_USART2_CONFIG        "/dev/ttyS1,921600"    /* UART7, REC pair */
 #define BOARD_TYPE                     9903                   /* must match firmware.prototype */
 #define _FLASH_KBYTES                  (*(uint32_t *)0x1FF1E880)
 #define BOARD_FLASH_SECTORS            (15)

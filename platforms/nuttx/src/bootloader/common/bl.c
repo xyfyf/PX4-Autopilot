@@ -1149,6 +1149,13 @@ bootloader(unsigned timeout)
 		// Set the bootloader port based on the port from which we received the first valid command
 		if (bl_type == NONE) {
 			bl_type = last_input;
+#if INTERFACE_USART
+
+			if (bl_type == USART) {
+				uart_lock();
+			}
+
+#endif
 		}
 
 		// send the sync response for this command

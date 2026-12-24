@@ -41,5 +41,7 @@
 
 extern void uart_cinit(void *config);
 extern void uart_cfini(void);
+/* Stay on the port that was heard last */
+extern void uart_lock(void);
 extern int uart_cin(void);
 extern void uart_cout(uint8_t *buf, unsigned len);

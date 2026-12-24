@@ -31,6 +31,7 @@
  *
  ****************************************************************************/
 
+#include "hw_config.h"
 #include "uart.h"
 #include <string.h>
 #include<stdio.h>
@@ -40,6 +41,11 @@
 
 int g_uart_df = -1;
 
+#if defined(INTERFACE_USART2_CONFIG)
+/* A second port. The replies go to the port that was heard last, until uart_lock() drops the other one. */
+static int uart2_fd = -1;
+#endif
+
 #if defined(SERIAL_TRACE)
 int in = 0;
 int out = 0;
@@ -48,7 +54,7 @@ char out_trace[254];
 #endif
 
 
-void uart_cinit(void *config)
+static int uart_open(void *config)
 {
 	char *init =  strdup(config ? (char *) config : "");
 	char *pt = strtok((char *) init, ",");
@@ -68,23 +74,42 @@ void uart_cinit(void *config)
 
 	if (fd >= 0) {
 
-		g_uart_df = fd;
 		struct termios t;
 
-		tcgetattr(g_uart_df, &t);
+		tcgetattr(fd, &t);
 		t.c_cflag &= ~(CSIZE | PARENB | CSTOPB);
 		t.c_cflag |= (CS8);
 		cfsetspeed(&t, baud);
-		tcsetattr(g_uart_df, TCSANOW, &t);
+		tcsetattr(fd, TCSANOW, &t);
 	}
 
 	free(init);
+	return fd;
+}
+
+void uart_cinit(void *config)
+{
+	g_uart_df = uart_open(config);
+#if defined(INTERFACE_USART2_CONFIG)
+	uart2_fd = uart_open(INTERFACE_USART2_CONFIG);
+#endif
 }
 
 void uart_cfini(void)
 {
 	close(g_uart_df);
 	g_uart_df = -1;
+#if defined(INTERFACE_USART2_CONFIG)
+	close(uart2_fd);
+	uart2_fd = -1;
+#endif
+}
+void uart_lock(void)
+{
+#if defined(INTERFACE_USART2_CONFIG)
+	close(uart2_fd);
+	uart2_fd = -1;
+#endif
 }
 int uart_cin(void)
 {
@@ -102,6 +127,21 @@ int uart_cin(void)
 #endif
 		}
 	}
+
+#if defined(INTERFACE_USART2_CONFIG)
+
+	if (c < 0 && uart2_fd >= 0) {
+		uint8_t b;
+
+		if (read(uart2_fd, &b, 1) == 1) {
+			int fd = g_uart_df;
+			g_uart_df = uart2_fd;
+			uart2_fd = fd;
+			c = b;
+		}
+	}
+
+#endif
 
 	return c;
 }
