@@ -103,6 +103,23 @@ uORB::PublicationMulti<battery_status_s> BatteryChecksTest::_battery_pubs[kBatte
 	{ORB_ID(battery_status)}, {ORB_ID(battery_status)}
 };
 
+// the supply breaker, which boards without a supply measurement needed to arm, must not hide a low battery
+TEST_F(BatteryChecksTest, OnlyTheBatteryBreakerDisablesTheBatteryChecks)
+{
+	publish(0, battery_status_s::WARNING_CRITICAL);
+	int32_t cbrk = CBRK_SUPPLY_CHK_KEY;
+	param_set(param_find("CBRK_SUPPLY_CHK"), &cbrk);
+	runCheck(false);
+	EXPECT_EQ(_failsafe_flags.battery_warning, battery_status_s::WARNING_CRITICAL);
+	param_reset(param_find("CBRK_SUPPLY_CHK"));
+
+	cbrk = CBRK_BAT_CHK_KEY;
+	param_set(param_find("CBRK_BAT_CHK"), &cbrk);
+	runCheck(false);
+	EXPECT_EQ(_failsafe_flags.battery_warning, battery_status_s::WARNING_NONE);
+	param_reset(param_find("CBRK_BAT_CHK"));
+}
+
 // a charging pack must not hide another pack's emergency
 TEST_F(BatteryChecksTest, ChargingDoesNotOutrankAnEmergency)
 {

@@ -128,8 +128,9 @@ this way over TEL1.
 - No battery measurement on the board, so `board_adc` and `battery_status` are not built. The
   battery voltage is available on the vehicle's CAN bus, but the firmware does not read it yet:
   that needs the bus, the protocol and a driver (PX4's UAVCAN battery driver if it is DroneCAN).
-  Until then arming needs `CBRK_SUPPLY_CHK` = 894281, which disables all power checks: set it in
-  the test parameter file for bench tests only. It is deliberately not a default.
+  Until then arming needs `CBRK_BAT_CHK` = 284953, which disables the battery checks: set it in
+  the test parameter file for bench tests only. It is deliberately not a default. The supply
+  checks (`CBRK_SUPPLY_CHK`) are skipped, as the board can't sense its supply.
 - There is no FRAM, so parameters live on the soldered SD NAND (`/fs/microsd/params`).
 - Logs share that SD NAND (about 512 MB, no card slot). `rc.board_defaults` sets
   `SDLOG_MAX_SIZE` 40 and `SDLOG_ROTATE` 95: with the 1 GiB default the cleanup target exceeds
