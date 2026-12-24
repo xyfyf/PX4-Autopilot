@@ -36,6 +36,7 @@
 #include "checks/batteryCheck.hpp"
 
 #include <drivers/drv_hrt.h>
+#include <lib/circuit_breaker/circuit_breaker.h>
 #include <px4_platform_common/param.h>
 #include <uORB/PublicationMulti.hpp>
 #include <uORB/topics/battery_status.h>
