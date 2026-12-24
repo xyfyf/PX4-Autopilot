@@ -42,8 +42,10 @@
 int g_uart_df = -1;
 
 #if defined(INTERFACE_USART2_CONFIG)
-/* A second port. The replies go to the port that was heard last, until uart_lock() drops the other one. */
+/* A second port. Each command is read from one port only, and the reply goes to it.
+ * uart_lock() drops the other port once an uploader has introduced itself. */
 static int uart2_fd = -1;
+static bool uart_any = false;
 #endif
 
 #if defined(SERIAL_TRACE)
@@ -104,6 +106,12 @@ void uart_cfini(void)
 	uart2_fd = -1;
 #endif
 }
+void uart_listen_any(bool any)
+{
+#if defined(INTERFACE_USART2_CONFIG)
+	uart_any = any;
+#endif
+}
 void uart_lock(void)
 {
 #if defined(INTERFACE_USART2_CONFIG)
@@ -130,7 +138,7 @@ int uart_cin(void)
 
 #if defined(INTERFACE_USART2_CONFIG)
 
-	if (c < 0 && uart2_fd >= 0) {
+	if (c < 0 && uart_any && uart2_fd >= 0) {
 		uint8_t b;
 
 		if (read(uart2_fd, &b, 1) == 1) {

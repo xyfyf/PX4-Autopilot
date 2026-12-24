@@ -649,6 +649,9 @@ bootloader(unsigned timeout)
 
 		// Wait for a command byte
 		led_off(LED_ACTIVITY);
+#if INTERFACE_USART
+		uart_listen_any(true);
+#endif
 
 		do {
 			/* if we have a timeout and the timer has expired, return now */
@@ -661,6 +664,9 @@ bootloader(unsigned timeout)
 
 		} while (c < 0);
 
+#if INTERFACE_USART
+		uart_listen_any(false);
+#endif
 		led_on(LED_ACTIVITY);
 
 		bool full_erase = false;
@@ -1144,18 +1150,14 @@ bootloader(unsigned timeout)
 		// We got a sync command as well as a get_device command, we are very likely talking to the uploader.
 		if ((bl_state & STATE_ALLOWS_BOOTLOADER) == STATE_ALLOWS_BOOTLOADER) {
 			timeout = 0;
+#if INTERFACE_USART
+			uart_lock();
+#endif
 		}
 
 		// Set the bootloader port based on the port from which we received the first valid command
 		if (bl_type == NONE) {
 			bl_type = last_input;
-#if INTERFACE_USART
-
-			if (bl_type == USART) {
-				uart_lock();
-			}
-
-#endif
 		}
 
 		// send the sync response for this command

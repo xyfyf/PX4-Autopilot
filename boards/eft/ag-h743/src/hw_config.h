@@ -37,7 +37,7 @@
  * PX4 bootloader settings for the EFT ag-h743 (WK_FMU-2.0).
  *
  * The board has no USB (PA11/PA12 carry Motor_CAN), so the bootloader listens
- * on two serial ports and stays on the one that sends the first valid command:
+ * on two serial ports and stays on the one where an uploader introduces itself:
  * USART1, the GPS connector, which the breakout board brings out, and UART7,
  * the REC pair on FMU1 pins 13/15 that the application uses as its console.
  * Enter it with `reboot -b` from a console, then run Tools/px4_uploader.py on

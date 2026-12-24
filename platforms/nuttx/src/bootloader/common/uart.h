@@ -39,8 +39,12 @@
 
 #pragma once
 
+#include <stdbool.h>
+
 extern void uart_cinit(void *config);
 extern void uart_cfini(void);
+/* Whether the next byte may come from another port than the last one: only between commands */
+extern void uart_listen_any(bool any);
 /* Stay on the port that was heard last */
 extern void uart_lock(void);
 extern int uart_cin(void);
