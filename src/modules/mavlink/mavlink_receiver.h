@@ -160,6 +160,9 @@ public:
 	void start();
 	void stop();
 
+	/** Release the mission transfer guard after the receiver thread has stopped. */
+	void release_mission_transfer() { _mission_manager.release_transfer(); }
+
 	bool component_was_seen(int system_id, int component_id);
 	void enable_message_statistics() { _message_statistics_enabled = true; }
 	void print_detailed_rx_stats() const;
