@@ -21,14 +21,16 @@ the boards actually carry.
 ## Flashing
 
 There is no USB. The PX4 bootloader (`make eft_ag-h743_bootloader`, about 40 KB) fills the first
-128 KB flash sector at `0x08000000` and talks only on UART7, the REC pair on FMU1 pins 13/15, at
-921600 baud. The application is linked at `0x08020000` and has 1920 KB.
+128 KB flash sector at `0x08000000`. It listens at 921600 baud on USART1, the GPS connector, and on
+UART7, the REC pair on FMU1 pins 13/15, and stays on the one where an uploader introduces itself.
+The application is linked at `0x08020000` and has 1920 KB.
 
 First time, over SWD (P1: 3.3V, GND, PA14 CLK, PA13 DATA), write
 `extras/eft_ag-h743_bootloader.bin` at `0x08000000` and `eft_ag-h743_default.bin` at
 `0x08020000`. NRST and BOOT0 are not on the header, so do not reuse PA13/PA14 in firmware.
 
-After that, over a 3.3 V USB-TTL adapter on REC: type `reboot -b` in the console (57600), then
+After that, over a 3.3 V USB-TTL adapter on the GPS connector (receiver unplugged) or on REC: type
+`reboot -b` in the console or the MAVLink shell (57600), then
 
     Tools/px4_uploader.py --port /dev/ttyUSB0 --baud-bootloader 921600 build/eft_ag-h743_default/eft_ag-h743_default.px4
 
@@ -128,9 +130,10 @@ this way over TEL1.
 - No battery measurement on the board, so `board_adc` and `battery_status` are not built. The
   battery voltage is available on the vehicle's CAN bus, but the firmware does not read it yet:
   that needs the bus, the protocol and a driver (PX4's UAVCAN battery driver if it is DroneCAN).
-  Until then arming needs `CBRK_BAT_CHK` = 284953, which disables the battery checks: set it in
-  the test parameter file for bench tests only. It is deliberately not a default. The supply
-  checks (`CBRK_SUPPLY_CHK`) are skipped, as the board can't sense its supply.
+  **Until then PX4 arms without any battery data and has no low battery failsafe**: watch the
+  voltage on the ground station or the pack itself. Leave `CBRK_BAT_CHK` at 0: it is not needed for
+  arming, and it would also silence the battery that is connected later. The supply checks
+  (`CBRK_SUPPLY_CHK`) are skipped, as the board can't sense its supply.
 - There is no FRAM, so parameters live on the soldered SD NAND (`/fs/microsd/params`).
 - Logs share that SD NAND (about 512 MB, no card slot). `rc.board_defaults` sets
   `SDLOG_MAX_SIZE` 40 and `SDLOG_ROTATE` 95: with the 1 GiB default the cleanup target exceeds
