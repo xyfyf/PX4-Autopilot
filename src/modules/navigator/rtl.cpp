@@ -159,7 +159,15 @@ void RTL::on_activation()
 		_rtl_mission_type_handle->refreshMission();
 	}
 
+	_init_failure_reported = RtlType::NONE;
 	setRtlTypeAndDestination();
+
+	if (_init_failure_reported != RtlType::NONE) {
+		// The executor allocation failed: tell the pilot this Return flies directly.
+		mavlink_log_critical(_navigator->get_mavlink_log_pub(), "Return: cannot follow the mission; flying directly\t");
+		events::send(events::ID("rtl_mission_executor_failed"), {events::Log::Critical, events::LogInternal::Error},
+			     "Return: cannot follow the mission; flying directly");
+	}
 
 	switch (_rtl_type) {
 	case RtlType::RTL_DIRECT_MISSION_LAND:
@@ -284,6 +292,10 @@ void RTL::setRtlTypeAndDestination()
 	landing_loiter.lon = destination.lon;
 	landing_loiter.height_m = NAN;
 
+	// Not every type looks for approaches: report only those this evaluation finds.
+	_home_has_land_approach = false;
+	_one_rally_point_has_land_approach = false;
+
 	if (_param_rtl_type.get() == RTL_TYPE_MISSION_FAST) {
 		if (hasMissionLandStart()) {
 			new_rtl_type = RtlType::RTL_MISSION_FAST;
@@ -309,6 +321,12 @@ void RTL::setRtlTypeAndDestination()
 		}
 
 	} else if (_param_rtl_type.get() == RTL_TYPE_HOME_OR_SAFE_POINT_DIRECT) {
+
+#if defined(CONFIG_MODULES_VTOL_ATT_CONTROL) && CONFIG_MODULES_VTOL_ATT_CONTROL
+		_home_has_land_approach = mission_route::hasVtolLandApproachesNearLocation(mission_route_cache, destination,
+					  _home_pos_sub.get().alt);
+#endif
+
 		// Set _rtl_direct with the home destination so calc_rtl_time_estimate() can check its reachability
 		const float rtl_alt_home = computeReturnAltitude(destination);
 		_rtl_direct.setRtlAlt(rtl_alt_home);
@@ -373,6 +391,34 @@ void RTL::setRtlTypeAndDestination()
 		}
 	}
 
+	const float rtl_alt = computeReturnAltitude(destination);
+
+	const bool new_type_is_mission_based = (new_rtl_type == RtlType::RTL_MISSION_FAST)
+					       || (new_rtl_type == RtlType::RTL_MISSION_FAST_REVERSE)
+					       || (new_rtl_type == RtlType::RTL_DIRECT_MISSION_LAND);
+
+	const bool should_init_mission_type = new_type_is_mission_based && (_rtl_type != new_rtl_type);
+
+	if (should_init_mission_type && !initRtlMissionType(new_rtl_type)) {
+		// Retried at every evaluation, every 2 s while inactive:
+		// log a failing type once until an init succeeds or Return activates.
+		if (_init_failure_reported != new_rtl_type) {
+			PX4_ERR("RTL executor init failed");
+			_init_failure_reported = new_rtl_type;
+		}
+
+		// Without an executor, return directly to the destination of the selected type.
+		new_rtl_type = RtlType::RTL_DIRECT;
+
+	} else if (should_init_mission_type) {
+		_init_failure_reported = RtlType::NONE;
+	}
+
+	if (new_type_is_mission_based && _rtl_mission_type_handle && !_rtl_mission_type_handle->isActive()) {
+		// A new or kept executor takes the latest altitude at every evaluation until Return starts it.
+		_rtl_mission_type_handle->setRtlAlt(rtl_alt);
+	}
+
 	if (new_rtl_type == RtlType::RTL_DIRECT) {
 #if defined(CONFIG_MODULES_VTOL_ATT_CONTROL) && CONFIG_MODULES_VTOL_ATT_CONTROL
 		landing_loiter = selectLandingApproach(destination);
@@ -385,17 +431,8 @@ void RTL::setRtlTypeAndDestination()
 		}
 	}
 
-	const float rtl_alt = computeReturnAltitude(destination);
 	_rtl_direct.setRtlAlt(rtl_alt);
 	_rtl_direct.setRtlPosition(destination, landing_loiter);
-
-	const bool new_type_is_mission_based = (new_rtl_type == RtlType::RTL_MISSION_FAST)
-					       || (new_rtl_type == RtlType::RTL_MISSION_FAST_REVERSE)
-					       || (new_rtl_type == RtlType::RTL_DIRECT_MISSION_LAND);
-
-	if (new_type_is_mission_based && (_rtl_type != new_rtl_type)) {
-		initRtlMissionType(new_rtl_type, rtl_alt);
-	}
 
 	_rtl_type = new_rtl_type;
 
@@ -663,7 +700,7 @@ float RTL::computeReturnAltitude(const PositionYawSetpoint &rtl_position) const
 	}
 }
 
-void RTL::initRtlMissionType(RtlType new_rtl_type, float rtl_alt)
+bool RTL::initRtlMissionType(RtlType new_rtl_type)
 {
 	if (_rtl_mission_type_handle) {
 		delete _rtl_mission_type_handle;
@@ -677,7 +714,6 @@ void RTL::initRtlMissionType(RtlType new_rtl_type, float rtl_alt)
 		_rtl_mission_type_handle = new RtlDirectMissionLand(_navigator, new_mission);
 
 		if (_rtl_mission_type_handle) {
-			_rtl_mission_type_handle->setRtlAlt(rtl_alt);
 			_rtl_mission_type_handle->initialize();
 		}
 
@@ -705,6 +741,8 @@ void RTL::initRtlMissionType(RtlType new_rtl_type, float rtl_alt)
 	default:
 		break;
 	}
+
+	return _rtl_mission_type_handle != nullptr;
 }
 
 void RTL::parameters_update()
